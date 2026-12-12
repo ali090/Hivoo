@@ -1,0 +1,17 @@
+{
+  "name": "hivvo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Hivvo: a Discord-style community chat that runs on Cloudflare.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:server": "npm run dev -w @hivvo/server",
+    "dev:web": "npm run dev -w @hivvo/web",
+    "build": "npm run build -w @hivvo/web",
+    "typecheck": "npm run typecheck -w @hivvo/shared && npm run typecheck -w @hivvo/server && npm run typecheck -w @hivvo/web",
+    "deploy": "npm run build && npm run deploy -w @hivvo/server"
+  }
+}

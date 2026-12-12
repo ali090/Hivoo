@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hivvo",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-11",
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "hivvo",
+      "database_id": "cd0b8b1b-5f5e-42f5-b0cb-493e1144b4be",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Image uploads need R2. It is off until R2 is enabled on the Cloudflare account;
+  // see "Enable image uploads" in the README, then add:
+  //   "r2_buckets": [{ "binding": "UPLOADS", "bucket_name": "hivvo-uploads" }],
+  "durable_objects": {
+    "bindings": [{ "name": "CHANNEL", "class_name": "ChannelRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChannelRoom"] }],
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true }
+  }
+}
