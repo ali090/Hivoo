@@ -5,3 +5,9 @@ dist
 *.log
 .DS_Store
 worker-configuration.d.ts
+
+.gradle/
+local.properties
+apps/android/.gradle/
+apps/android/app/build/
+build/

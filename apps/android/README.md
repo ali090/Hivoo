@@ -5,6 +5,8 @@ Native Kotlin app (Jetpack Compose) for the Hivvo Cloudflare backend.
 
 ## Build on Android Code Studio / البناء من Android Code Studio
 
+(You can open either the repo root or `apps/android`; both work. If you see "No application modules found", run Gradle sync first / شغّل Sync أولاً.)
+
 1. Download the repo as ZIP from GitHub (Code → Download ZIP) and unzip it. / نزّل المشروع ZIP وفك الضغط.
 2. Open the **`apps/android`** folder as the project (not the repo root). / افتح مجلد `apps/android` كمشروع.
 3. Wait for Gradle sync, then build the **debug** APK: `assembleDebug`.
