@@ -8,6 +8,7 @@ import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.encodeURLParameter
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.content.TextContent
@@ -136,4 +137,7 @@ class HivvoApi(
         val body = buildJsonObject { put("role", role) }
         send(HttpMethod.Patch, "/api/servers/$serverId/members/$userId", body)
     }
+
+    suspend fun preview(url: String): LinkPreview? =
+        decode(PreviewResponse.serializer(), send(HttpMethod.Get, "/api/preview?url=${url.encodeURLParameter()}")).preview
 }

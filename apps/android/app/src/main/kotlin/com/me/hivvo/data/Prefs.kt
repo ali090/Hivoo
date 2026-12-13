@@ -3,6 +3,7 @@ package com.me.hivvo.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -19,6 +20,10 @@ data class Settings(
     val language: String = LANG_SYSTEM,
     val accent: Int = DEFAULT_ACCENT,
     val chatBackground: String = BG_GLOW,
+    /** Hide adult/sensitive link previews until tapped. */
+    val blurSensitive: Boolean = true,
+    /** Block known ad/tracker hosts inside embedded players. */
+    val blockAds: Boolean = true,
 ) {
     companion object {
         const val THEME_SYSTEM = "system"
@@ -52,6 +57,8 @@ class Prefs(private val context: Context) {
     private val languageKey = stringPreferencesKey("language")
     private val accentKey = intPreferencesKey("accent")
     private val backgroundKey = stringPreferencesKey("chat_background")
+    private val blurKey = booleanPreferencesKey("blur_sensitive")
+    private val adsKey = booleanPreferencesKey("block_ads")
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
         Settings(
@@ -59,6 +66,8 @@ class Prefs(private val context: Context) {
             language = p[languageKey] ?: Settings.LANG_SYSTEM,
             accent = p[accentKey] ?: Settings.DEFAULT_ACCENT,
             chatBackground = p[backgroundKey] ?: Settings.BG_GLOW,
+            blurSensitive = p[blurKey] ?: true,
+            blockAds = p[adsKey] ?: true,
         )
     }
 
@@ -90,4 +99,6 @@ class Prefs(private val context: Context) {
     suspend fun setLanguage(value: String) = context.dataStore.edit { it[languageKey] = value }
     suspend fun setAccent(value: Int) = context.dataStore.edit { it[accentKey] = value }
     suspend fun setChatBackground(value: String) = context.dataStore.edit { it[backgroundKey] = value }
+    suspend fun setBlurSensitive(value: Boolean) = context.dataStore.edit { it[blurKey] = value }
+    suspend fun setBlockAds(value: Boolean) = context.dataStore.edit { it[adsKey] = value }
 }

@@ -24,6 +24,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -123,6 +125,15 @@ fun SettingsScreen(controller: AppController) {
                     )
                 }
 
+                Section(s.linkPreviewsLabel) {
+                    ToggleRow(s.blurSensitiveLabel, s.blurSensitiveHint, settings.blurSensitive) {
+                        controller.setBlurSensitive(it)
+                    }
+                    ToggleRow(s.blockAdsLabel, s.blockAdsHint, settings.blockAds) {
+                        controller.setBlockAds(it)
+                    }
+                }
+
                 Section(s.chatBackgroundLabel) {
                     val options = listOf(
                         Settings.BG_GLOW to s.bgGlow,
@@ -203,5 +214,25 @@ private fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit) {
         Glass(shape = shape, onClick = onClick) {
             Text(label, color = c.text, maxLines = 1, modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
         }
+    }
+}
+
+@Composable
+private fun ToggleRow(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val c = LocalHivvo.current
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = c.text, fontWeight = FontWeight.Medium)
+            Text(hint, color = c.muted)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent),
+        )
     }
 }

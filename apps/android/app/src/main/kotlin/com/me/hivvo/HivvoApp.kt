@@ -2,6 +2,7 @@ package com.me.hivvo
 
 import android.app.Application
 import com.me.hivvo.data.HivvoApi
+import com.me.hivvo.data.ImageLoader
 import com.me.hivvo.data.Prefs
 import com.me.hivvo.data.createHttpClient
 import org.koin.android.ext.koin.androidContext
@@ -15,7 +16,8 @@ val appModule = module {
         val holder = get<SessionHolder>()
         HivvoApi(createHttpClient(), BuildConfig.API_BASE) { holder.token }
     }
-    single { AppController(get(), get(), get()) }
+    single { ImageLoader(get<HivvoApi>().client) }
+    single { AppController(get(), get(), get(), get()) }
 }
 
 class HivvoApp : Application() {

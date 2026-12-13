@@ -3,7 +3,10 @@ package com.me.hivvo
 import com.me.hivvo.data.ApiException
 import com.me.hivvo.data.ChannelInfo
 import com.me.hivvo.data.ChatSession
+import androidx.compose.ui.graphics.ImageBitmap
 import com.me.hivvo.data.HivvoApi
+import com.me.hivvo.data.ImageLoader
+import com.me.hivvo.data.LinkPreview
 import com.me.hivvo.data.Member
 import com.me.hivvo.data.Prefs
 import com.me.hivvo.data.ServerInfo
@@ -41,6 +44,7 @@ class AppController(
     private val api: HivvoApi,
     private val prefs: Prefs,
     private val sessionHolder: SessionHolder,
+    private val images: ImageLoader,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -306,12 +310,32 @@ class AppController(
         }
     }
 
+    // ---- link previews (cached in memory only) ----
+
+    private val previews = HashMap<String, LinkPreview?>()
+
+    suspend fun loadPreview(url: String): LinkPreview? {
+        if (previews.containsKey(url)) return previews[url]
+        val result = try {
+            api.preview(url)
+        } catch (e: ApiException) {
+            if (e.status == 401) localSignOut()
+            return null
+        }
+        previews[url] = result
+        return result
+    }
+
+    suspend fun loadImage(url: String): ImageBitmap? = images.load(url)
+
     // ---- settings ----
 
     fun setTheme(value: String) { scope.launch { prefs.setTheme(value) } }
     fun setLanguage(value: String) { scope.launch { prefs.setLanguage(value) } }
     fun setAccent(value: Int) { scope.launch { prefs.setAccent(value) } }
     fun setChatBackground(value: String) { scope.launch { prefs.setChatBackground(value) } }
+    fun setBlurSensitive(value: Boolean) { scope.launch { prefs.setBlurSensitive(value) } }
+    fun setBlockAds(value: Boolean) { scope.launch { prefs.setBlockAds(value) } }
 }
 
 /** Holds the bearer token in memory so [HivvoApi] can read it on every request. */

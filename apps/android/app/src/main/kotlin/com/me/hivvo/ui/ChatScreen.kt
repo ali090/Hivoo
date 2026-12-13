@@ -164,6 +164,7 @@ fun ChatScreen(controller: AppController, channel: ChannelInfo) {
                 ) {
                     items(messages.asReversed(), key = { it.id }) { message ->
                         MessageBubble(
+                            controller = controller,
                             message = message,
                             mine = message.userId == me?.userId,
                             mentionsMe = me != null && message.mentions.contains(me.username),
@@ -328,6 +329,7 @@ private fun ActionRow(label: String, color: Color, onClick: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
+    controller: AppController,
     message: ChatMessage,
     mine: Boolean,
     mentionsMe: Boolean,
@@ -370,6 +372,7 @@ private fun MessageBubble(
                 text = styledContent(message.content, if (mine) c.onAccent else c.accent, mine),
                 color = textColor,
             )
+            LinkPreviewCard(controller, message.content)
             Row(
                 Modifier.padding(top = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

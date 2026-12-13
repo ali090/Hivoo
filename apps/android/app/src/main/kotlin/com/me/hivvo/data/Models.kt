@@ -70,6 +70,23 @@ data class ChannelResponse(val channel: ChannelInfo)
 data class MembersResponse(val members: List<Member>)
 
 @Serializable
+data class LinkPreview(
+    val url: String,
+    val title: String? = null,
+    val description: String? = null,
+    val image: String? = null,
+    val siteName: String? = null,
+    val videoUrl: String? = null,
+    val embedUrl: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val sensitive: Boolean = false,
+)
+
+@Serializable
+data class PreviewResponse(val preview: LinkPreview? = null)
+
+@Serializable
 data class ErrorBody(val error: String? = null)
 
 /** Thrown for every failed API call. [code] is the server's error code, or "network". */
