@@ -215,6 +215,10 @@ private fun EmbedWebView(url: String, blockAds: Boolean) {
         factory = { ctx ->
             WebView(ctx).also { w ->
                 w.setBackgroundColor(android.graphics.Color.BLACK)
+                w.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                w.webChromeClient = android.webkit.WebChromeClient()
+                // Some players refuse the "; wv" WebView marker in the user agent.
+                w.settings.userAgentString = w.settings.userAgentString.replace("; wv", "")
                 w.settings.javaScriptEnabled = true
                 w.settings.domStorageEnabled = true
                 w.settings.mediaPlaybackRequiresUserGesture = false
@@ -240,8 +244,10 @@ private fun EmbedWebView(url: String, blockAds: Boolean) {
                 // The player runs inside an iframe on a page with a real origin: YouTube and others
                 // refuse to play when the embed is opened as a bare top-level page with no Referer.
                 val safeUrl = url.replace("&", "&amp;").replace("\"", "&quot;")
-                val page = "<html><body style=\"margin:0;background:#000\">" +
-                    "<iframe src=\"$safeUrl\" style=\"border:0;width:100%;height:100vh\" " +
+                val page = "<html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+                    "<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}" +
+                    "iframe{position:absolute;top:0;left:0;width:100%;height:100%;border:0}</style></head><body>" +
+                    "<iframe src=\"$safeUrl\" " +
                     "allow=\"autoplay; fullscreen; encrypted-media; picture-in-picture\" allowfullscreen></iframe>" +
                     "</body></html>"
                 w.loadDataWithBaseURL(com.me.hivvo.BuildConfig.API_BASE + "/", page, "text/html", "utf-8", null)

@@ -48,6 +48,19 @@ export function LinkPreviewCard({ content }: { content: string }) {
   return <PreviewBody preview={preview} />;
 }
 
+// Big video sites whose players break inside a sandboxed iframe (Dailymotion, Vimeo, ...).
+// Unknown embeds stay sandboxed to block popups and ad redirects.
+const TRUSTED_PLAYERS = ["youtube.com", "youtube-nocookie.com", "dailymotion.com", "player.vimeo.com", "streamable.com"];
+
+function isTrustedPlayer(embedUrl: string): boolean {
+  try {
+    const host = new URL(embedUrl).hostname.toLowerCase();
+    return TRUSTED_PLAYERS.some((h) => host === h || host.endsWith("." + h));
+  } catch {
+    return false;
+  }
+}
+
 function PreviewBody({ preview }: { preview: LinkPreview }) {
   const { t, blurSensitive } = usePrefs();
   const [revealed, setRevealed] = useState(false);
@@ -76,7 +89,7 @@ function PreviewBody({ preview }: { preview: LinkPreview }) {
         src={preview.embedUrl}
         title={preview.title ?? preview.siteName ?? "player"}
         // No popups or top-navigation: blocks most ad redirects from third-party players.
-        sandbox="allow-scripts allow-same-origin allow-presentation"
+        sandbox={isTrustedPlayer(preview.embedUrl) ? undefined : "allow-scripts allow-same-origin allow-presentation"}
         allow="fullscreen; autoplay; picture-in-picture; encrypted-media"
         allowFullScreen
         // YouTube refuses to play embeds that carry no Referer (error 153).
