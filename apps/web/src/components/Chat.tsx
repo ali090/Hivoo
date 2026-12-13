@@ -1,3 +1,4 @@
+import { LinkPreviewCard } from "./LinkPreview";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   LIMITS,
@@ -198,6 +199,8 @@ function Bubble({ message, mine, meId, canDelete, time, onSend }: BubbleProps) {
         ) : (
           message.content && <p className="text" dir="auto">{renderContent(message.content)}</p>
         )}
+
+        {!editing && <LinkPreviewCard content={message.content} />}
 
         <span className="meta">
           {message.editedAt && <em>{t("edited")}</em>}

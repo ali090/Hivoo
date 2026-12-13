@@ -1,4 +1,4 @@
-import type { ChannelInfo, Member, Role, ServerInfo, User } from "@hivvo/shared";
+import type { ChannelInfo, LinkPreview, Member, Role, ServerInfo, User } from "@hivvo/shared";
 
 const TOKEN_KEY = "hivvo.token";
 
@@ -73,6 +73,9 @@ export const api = {
   members: (serverId: string) => request<{ members: Member[] }>(`/api/servers/${serverId}/members`),
   setRole: (serverId: string, userId: string, role: Exclude<Role, "owner">) =>
     request<{ ok: true }>(`/api/servers/${serverId}/members/${userId}`, json("PATCH", { role })),
+
+  preview: (url: string) =>
+    request<{ preview: LinkPreview | null }>(`/api/preview?url=${encodeURIComponent(url)}`),
 
   async upload(file: File): Promise<string> {
     const result = await request<{ url: string }>("/api/upload", {

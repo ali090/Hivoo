@@ -314,3 +314,16 @@ label > span { display: block; margin-block-end: 6px; font-size: 0.85rem; color:
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* Link previews */
+.link-preview { margin-block-start: 6px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: rgba(0, 0, 0, 0.12); max-width: 360px; }
+.preview-frame { position: relative; overflow: hidden; }
+.preview-media { display: block; width: 100%; max-height: 360px; border: 0; background: #000; object-fit: contain; }
+.preview-play { position: relative; padding: 0; cursor: pointer; display: grid; place-items: center; }
+.preview-play img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.play-badge { position: relative; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 1.2rem; }
+.preview-frame.blurred .preview-media { filter: blur(28px) brightness(0.7); pointer-events: none; }
+.preview-cover { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; color: #fff; font-weight: 600; }
+.preview-text { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; color: inherit; text-decoration: none; }
+.preview-site { font-size: 0.72rem; opacity: 0.65; }
+.preview-desc { font-size: 0.82rem; opacity: 0.8; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

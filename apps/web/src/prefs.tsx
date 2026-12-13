@@ -11,6 +11,9 @@ interface Prefs {
   err: (code: string) => string;
   toggleLang: () => void;
   toggleTheme: () => void;
+  /** Blur adult/sensitive link previews until the user reveals them. */
+  blurSensitive: boolean;
+  toggleBlurSensitive: () => void;
 }
 
 function read(key: string): string | null {
@@ -45,6 +48,7 @@ const PrefsContext = createContext<Prefs | null>(null);
 export function PrefsProvider({ children }: { children: ReactNode }) {
   const [lang, setLang] = useState<Lang>(initialLang);
   const [theme, setTheme] = useState<Theme>(initialTheme);
+  const [blurSensitive, setBlurSensitive] = useState<boolean>(() => read("hivvo.blurSensitive") !== "0");
 
   useEffect(() => {
     const root = document.documentElement;
@@ -53,7 +57,8 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     root.dataset.theme = theme;
     write("hivvo.lang", lang);
     write("hivvo.theme", theme);
-  }, [lang, theme]);
+    write("hivvo.blurSensitive", blurSensitive ? "1" : "0");
+  }, [lang, theme, blurSensitive]);
 
   const t = useCallback((key: Key) => dict[lang][key], [lang]);
   const err = useCallback(
@@ -72,8 +77,10 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
       err,
       toggleLang: () => setLang((l) => (l === "ar" ? "en" : "ar")),
       toggleTheme: () => setTheme((m) => (m === "dark" ? "light" : "dark")),
+      blurSensitive,
+      toggleBlurSensitive: () => setBlurSensitive((v) => !v),
     }),
-    [lang, theme, t, err],
+    [lang, theme, blurSensitive, t, err],
   );
 
   return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>;

@@ -57,6 +57,23 @@ export type ServerEvent =
   | { type: "presence"; online: number }
   | { type: "error"; error: string };
 
+/** Result of GET /api/preview?url=... (link preview for a URL found in a message). */
+export interface LinkPreview {
+  url: string;
+  title: string | null;
+  description: string | null;
+  image: string | null;
+  siteName: string | null;
+  /** Direct playable video file (mp4/webm). Preferred: no ads, native player. */
+  videoUrl: string | null;
+  /** https iframe player URL, used when there is no direct video. */
+  embedUrl: string | null;
+  width: number | null;
+  height: number | null;
+  /** Adult/sensitive content: clients blur it until the user reveals it. */
+  sensitive: boolean;
+}
+
 export const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🔥"] as const;
 
 export const LIMITS = {

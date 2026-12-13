@@ -14,7 +14,7 @@ interface ShellProps {
 type ModalKind = "server" | "channel" | null;
 
 export function Shell({ user, onLogout }: ShellProps) {
-  const { t, err, theme, toggleLang, toggleTheme } = usePrefs();
+  const { t, err, theme, toggleLang, toggleTheme, blurSensitive, toggleBlurSensitive } = usePrefs();
 
   const [servers, setServers] = useState<ServerInfo[]>([]);
   const [serverId, setServerId] = useState<string | null>(null);
@@ -211,6 +211,13 @@ export function Shell({ user, onLogout }: ShellProps) {
               onClick={toggleTheme}
             >
               {theme === "dark" ? "☀️" : "🌙"}
+            </button>
+            <button
+              className="icon-btn"
+              title={blurSensitive ? t("blurOn") : t("blurOff")}
+              onClick={toggleBlurSensitive}
+            >
+              {blurSensitive ? "🙈" : "👁️"}
             </button>
             <button className="icon-btn" title={t("logout")} onClick={onLogout}>🚪</button>
           </div>

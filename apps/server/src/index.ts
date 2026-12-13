@@ -10,6 +10,8 @@ import {
   verifyPassword,
 } from "./auth";
 
+import { buildPreview, parsePublicUrl } from "./preview";
+
 export { ChannelRoom } from "./channel-room";
 
 interface AuthUser {
@@ -74,6 +76,42 @@ const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   if (!user) return c.json({ error: "unauthorized" }, 401);
   c.set("user", user);
   await next();
+});
+
+// ---- link previews ---------------------------------------------------------
+
+// Best-effort per-isolate limiter: 30 previews per user per minute.
+const previewHits = new Map<string, { count: number; resetAt: number }>();
+
+app.get("/api/preview", requireAuth, async (c) => {
+  const raw = (c.req.query("url") ?? "").trim();
+  // Local testing only: wrangler dev --var PREVIEW_ALLOW_PRIVATE:1 lets previews hit localhost.
+  const allowPrivate = (c.env as unknown as Record<string, unknown>).PREVIEW_ALLOW_PRIVATE === "1";
+  if (raw.length > 2000 || !parsePublicUrl(raw, allowPrivate)) return c.json({ error: "invalid_url" }, 400);
+
+  const userId = c.get("user").id;
+  const now = Date.now();
+  const hit = previewHits.get(userId);
+  if (!hit || hit.resetAt < now) {
+    previewHits.set(userId, { count: 1, resetAt: now + 60_000 });
+  } else if (++hit.count > 30) {
+    return c.json({ error: "rate_limited" }, 429);
+  }
+  if (previewHits.size > 5000) previewHits.clear();
+
+  // Cache for an hour so a popular link is fetched once, not once per viewer.
+  const cache = caches.default;
+  const cacheKey = new Request(`https://hivvo-preview.invalid/?u=${encodeURIComponent(raw)}`);
+  const cached = await cache.match(cacheKey);
+  if (cached) return new Response(cached.body, cached);
+
+  const preview = await buildPreview(raw, { allowPrivate });
+  const response = c.json({ preview });
+  const stored = new Response(JSON.stringify({ preview }), {
+    headers: { "content-type": "application/json", "cache-control": `public, max-age=${preview ? 3600 : 300}` },
+  });
+  c.executionCtx.waitUntil(cache.put(cacheKey, stored));
+  return response;
 });
 
 // ---- auth ----------------------------------------------------------------
