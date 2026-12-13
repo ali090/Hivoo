@@ -88,7 +88,17 @@ object AdBlock {
     ].join(',') + '{display:none!important}';
     var style = document.createElement('style');
     style.textContent = css;
-    (document.documentElement || document).appendChild(style);
+    // At document start there may be no <html> yet; appending to document itself would break the page.
+    var attach = function () {
+      var root = document.head || document.documentElement;
+      if (!root) { return false; }
+      root.appendChild(style);
+      return true;
+    };
+    if (!attach()) {
+      var mo = new MutationObserver(function () { if (attach()) { mo.disconnect(); } });
+      mo.observe(document, { childList: true, subtree: true });
+    }
 
     // 3. YouTube video ads: mute, jump to the end and press Skip.
     setInterval(function () {
