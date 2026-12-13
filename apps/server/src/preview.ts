@@ -212,6 +212,93 @@ function iframeSrc(html: string | undefined): string | null {
   return url.startsWith("https://") ? url : null;
 }
 
+
+// ---- well-known video sites --------------------------------------------------
+// These are handled without scraping the page: the embed URL is derived from the link itself,
+// so previews still work when the site blocks or consent-walls server requests.
+
+interface KnownVideo {
+  embedUrl: string;
+  image: string | null;
+  siteName: string;
+  oembed: string;
+  width: number;
+  height: number;
+}
+
+function knownVideo(url: URL): KnownVideo | null {
+  const host = url.hostname.toLowerCase().replace(/^(www|m|music)\./, "");
+  const path = url.pathname;
+  const enc = encodeURIComponent(url.toString());
+
+  // YouTube
+  let id: string | null = null;
+  let short = false;
+  if (host === "youtu.be") id = path.split("/")[1] ?? null;
+  else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+    if (path === "/watch") id = url.searchParams.get("v");
+    else {
+      const m = /^\/(shorts|embed|live|v)\/([^/?#]+)/.exec(path);
+      if (m) {
+        id = m[2] ?? null;
+        short = m[1] === "shorts";
+      }
+    }
+  }
+  if (id && /^[A-Za-z0-9_-]{11}$/.test(id)) {
+    return {
+      embedUrl: `https://www.youtube.com/embed/${id}?playsinline=1&rel=0`,
+      image: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+      siteName: "YouTube",
+      oembed: `https://www.youtube.com/oembed?format=json&url=${enc}`,
+      width: short ? 9 : 16,
+      height: short ? 16 : 9,
+    };
+  }
+
+  // Dailymotion
+  let dm: string | null = null;
+  if (host === "dai.ly") dm = path.split("/")[1] ?? null;
+  else if (host === "dailymotion.com") dm = /^\/(?:embed\/)?video\/([A-Za-z0-9]+)/.exec(path)?.[1] ?? null;
+  if (dm && /^[A-Za-z0-9]{5,12}$/.test(dm)) {
+    return {
+      embedUrl: `https://www.dailymotion.com/embed/video/${dm}`,
+      image: `https://www.dailymotion.com/thumbnail/video/${dm}`,
+      siteName: "Dailymotion",
+      oembed: `https://www.dailymotion.com/services/oembed?format=json&url=${enc}`,
+      width: 16,
+      height: 9,
+    };
+  }
+
+  // Vimeo
+  const vimeo = host === "vimeo.com" ? /^\/(\d{5,12})(?:\/|$)/.exec(path)?.[1] : null;
+  if (vimeo) {
+    return {
+      embedUrl: `https://player.vimeo.com/video/${vimeo}`,
+      image: null,
+      siteName: "Vimeo",
+      oembed: `https://vimeo.com/api/oembed.json?url=${enc}`,
+      width: 16,
+      height: 9,
+    };
+  }
+
+  // Streamable
+  const streamable = host === "streamable.com" ? /^\/(?:e\/)?([a-z0-9]{4,10})$/.exec(path)?.[1] : null;
+  if (streamable) {
+    return {
+      embedUrl: `https://streamable.com/e/${streamable}`,
+      image: null,
+      siteName: "Streamable",
+      oembed: `https://api.streamable.com/oembed.json?url=${enc}`,
+      width: 16,
+      height: 9,
+    };
+  }
+  return null;
+}
+
 export interface PreviewOptions {
   /** Tests only: allow localhost targets. */
   allowPrivate?: boolean;
@@ -222,6 +309,23 @@ export async function buildPreview(rawUrl: string, options: PreviewOptions = {})
   const allowPrivate = options.allowPrivate === true;
   const start = parsePublicUrl(rawUrl, allowPrivate);
   if (!start) return null;
+
+  const known = knownVideo(start);
+  if (known) {
+    const oe = await fetchOEmbed(known.oembed, start, allowPrivate);
+    return {
+      url: start.toString(),
+      title: clip(oe?.title, 200),
+      description: clip((oe as { author_name?: string } | null)?.author_name, 400),
+      image: toHttps(abs(start, oe?.thumbnail_url ?? known.image)),
+      siteName: known.siteName,
+      videoUrl: null,
+      embedUrl: known.embedUrl,
+      width: known.width,
+      height: known.height,
+      sensitive: false,
+    };
+  }
 
   const response = await safeFetch(start, "text/html,application/xhtml+xml,video/*,image/*;q=0.8", allowPrivate);
   if (!response || !response.ok) {

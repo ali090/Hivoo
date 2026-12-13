@@ -233,12 +233,18 @@ private fun EmbedWebView(url: String, blockAds: Boolean) {
                         return null
                     }
 
-                    // Server redirects are fine; any other page navigation inside a player is
-                    // almost always an ad redirect, so it is blocked.
+                    // The player lives in an iframe, so any top-level navigation is an ad redirect: block it.
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
-                        request?.isRedirect != true
+                        request?.isForMainFrame == true
                 }
-                w.loadUrl(url)
+                // The player runs inside an iframe on a page with a real origin: YouTube and others
+                // refuse to play when the embed is opened as a bare top-level page with no Referer.
+                val safeUrl = url.replace("&", "&amp;").replace("\"", "&quot;")
+                val page = "<html><body style=\"margin:0;background:#000\">" +
+                    "<iframe src=\"$safeUrl\" style=\"border:0;width:100%;height:100vh\" " +
+                    "allow=\"autoplay; fullscreen; encrypted-media; picture-in-picture\" allowfullscreen></iframe>" +
+                    "</body></html>"
+                w.loadDataWithBaseURL(com.me.hivvo.BuildConfig.API_BASE + "/", page, "text/html", "utf-8", null)
                 webView = w
             }
         },

@@ -77,9 +77,10 @@ function PreviewBody({ preview }: { preview: LinkPreview }) {
         title={preview.title ?? preview.siteName ?? "player"}
         // No popups or top-navigation: blocks most ad redirects from third-party players.
         sandbox="allow-scripts allow-same-origin allow-presentation"
-        allow="fullscreen; autoplay; picture-in-picture"
+        allow="fullscreen; autoplay; picture-in-picture; encrypted-media"
         allowFullScreen
-        referrerPolicy="no-referrer"
+        // YouTube refuses to play embeds that carry no Referer (error 153).
+        referrerPolicy="strict-origin-when-cross-origin"
         loading="lazy"
         style={{ aspectRatio: ratio }}
       />
