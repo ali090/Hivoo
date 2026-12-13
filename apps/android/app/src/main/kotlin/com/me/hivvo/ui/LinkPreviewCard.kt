@@ -81,6 +81,7 @@ private fun PreviewBody(controller: AppController, p: LinkPreview) {
     val w = p.width
     val h = p.height
     val ratio = if (w != null && h != null && h > 0) (w.toFloat() / h).coerceIn(0.6f, 2.4f) else 16f / 9f
+    val boxRatio = if (playing && p.videoUrl == null && p.embedUrl != null && !hidden) 0.8f else ratio
     val hasMedia = p.videoUrl != null || p.embedUrl != null || p.image != null
     val shape = RoundedCornerShape(12.dp)
 
@@ -94,7 +95,7 @@ private fun PreviewBody(controller: AppController, p: LinkPreview) {
     ) {
         if (hasMedia) {
             Box(
-                Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black),
+                Modifier.fillMaxWidth().aspectRatio(boxRatio).background(Color.Black),
                 contentAlignment = Alignment.Center,
             ) {
                 when {
@@ -104,7 +105,7 @@ private fun PreviewBody(controller: AppController, p: LinkPreview) {
                     }
                     p.embedUrl != null -> {
                         if (playing) {
-                            key(settings.blockAds) { EmbedWebView(p.embedUrl, settings.blockAds) }
+                            key(settings.blockAds) { EmbedWebView(p.url, settings.blockAds) }
                         } else {
                             PosterWithPlay(controller, p.image) { playing = true }
                         }
@@ -203,6 +204,7 @@ private fun NativeVideo(url: String) {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun EmbedWebView(url: String, blockAds: Boolean) {
+    val startHost = remember(url) { Uri.parse(url).host }
     var webView by remember { mutableStateOf<WebView?>(null) }
     DisposableEffect(Unit) {
         onDispose {
@@ -237,22 +239,28 @@ private fun EmbedWebView(url: String, blockAds: Boolean) {
                         return null
                     }
 
-                    // The player lives in an iframe, so any top-level navigation is an ad redirect: block it.
-                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
-                        request?.isForMainFrame == true
+                    // Stay on the same site (YouTube -> youtube.com / youtu.be redirects, consent pages);
+                    // anything else is an ad redirect and is blocked.
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        if (request == null || !request.isForMainFrame) return false
+                        return !sameSite(request.url.host, startHost)
+                    }
                 }
-                // The player runs inside an iframe on a page with a real origin: YouTube and others
-                // refuse to play when the embed is opened as a bare top-level page with no Referer.
-                val safeUrl = url.replace("&", "&amp;").replace("\"", "&quot;")
-                val page = "<html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
-                    "<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}" +
-                    "iframe{position:absolute;top:0;left:0;width:100%;height:100%;border:0}</style></head><body>" +
-                    "<iframe src=\"$safeUrl\" " +
-                    "allow=\"autoplay; fullscreen; encrypted-media; picture-in-picture\" allowfullscreen></iframe>" +
-                    "</body></html>"
-                w.loadDataWithBaseURL(com.me.hivvo.BuildConfig.API_BASE + "/", page, "text/html", "utf-8", null)
+                w.loadUrl(url)
                 webView = w
             }
         },
     )
+}
+
+/** True when both hosts share the same last two labels (m.youtube.com ~ www.youtube.com). */
+private fun sameSite(a: String?, b: String?): Boolean {
+    if (a == null || b == null) return false
+    fun root(h: String) = h.lowercase().split('.').takeLast(2).joinToString(".")
+    val ra = root(a)
+    val rb = root(b)
+    if (ra == rb) return true
+    // Common short-link / consent hops used by big video sites.
+    val friends = setOf("youtu.be", "youtube.com", "google.com", "consent.youtube.com", "dai.ly", "dailymotion.com")
+    return ra in friends && rb in friends
 }
