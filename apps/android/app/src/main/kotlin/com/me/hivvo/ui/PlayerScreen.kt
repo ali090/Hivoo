@@ -43,6 +43,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.me.hivvo.AppController
 import java.io.ByteArrayInputStream
 
@@ -153,7 +155,16 @@ private fun FullWebPage(url: String, blockAds: Boolean) {
             // Some sites refuse the "; wv" WebView marker in the user agent.
             w.settings.userAgentString = w.settings.userAgentString.replace("; wv", "")
 
+            // Page script in every frame (pop-ups, ad containers, YouTube ads).
+            val scriptAtStart = blockAds && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            if (scriptAtStart) WebViewCompat.addDocumentStartJavaScript(w, AdBlock.SCRIPT, setOf("*"))
+
             w.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    // Old WebViews without document-start scripts get it after load.
+                    if (blockAds && !scriptAtStart) view?.evaluateJavascript(AdBlock.SCRIPT, null)
+                }
+
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: WebResourceRequest?,

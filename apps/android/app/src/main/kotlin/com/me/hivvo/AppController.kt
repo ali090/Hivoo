@@ -4,6 +4,7 @@ import com.me.hivvo.data.ApiException
 import com.me.hivvo.data.ChannelInfo
 import com.me.hivvo.data.ChatSession
 import androidx.compose.ui.graphics.ImageBitmap
+import com.me.hivvo.data.BlocklistUpdater
 import com.me.hivvo.data.HivvoApi
 import com.me.hivvo.data.ImageLoader
 import com.me.hivvo.data.LinkPreview
@@ -47,6 +48,7 @@ class AppController(
     private val prefs: Prefs,
     private val sessionHolder: SessionHolder,
     private val images: ImageLoader,
+    private val blocklist: BlocklistUpdater,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -89,6 +91,7 @@ class AppController(
 
     init {
         prefs.settings.onEach { _settings.value = it }.launchIn(scope)
+        scope.launch(Dispatchers.IO) { blocklist.run() }
         scope.launch {
             val saved = prefs.loadSession()
             if (saved == null) {

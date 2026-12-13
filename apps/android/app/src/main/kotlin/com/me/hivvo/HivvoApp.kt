@@ -1,6 +1,7 @@
 package com.me.hivvo
 
 import android.app.Application
+import com.me.hivvo.data.BlocklistUpdater
 import com.me.hivvo.data.HivvoApi
 import com.me.hivvo.data.ImageLoader
 import com.me.hivvo.data.Prefs
@@ -17,7 +18,8 @@ val appModule = module {
         HivvoApi(createHttpClient(), BuildConfig.API_BASE) { holder.token }
     }
     single { ImageLoader(get<HivvoApi>().client) }
-    single { AppController(get(), get(), get(), get()) }
+    single { BlocklistUpdater(get(), get<HivvoApi>().client) }
+    single { AppController(get(), get(), get(), get(), get()) }
 }
 
 class HivvoApp : Application() {
