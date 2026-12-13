@@ -74,14 +74,12 @@ private fun PreviewBody(controller: AppController, p: LinkPreview) {
     val c = LocalHivvo.current
     val settings by controller.settings.collectAsState()
     var revealed by remember(p.url) { mutableStateOf(false) }
-    var playing by remember(p.url) { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
 
     val hidden = p.sensitive && settings.blurSensitive && !revealed
     val w = p.width
     val h = p.height
     val ratio = if (w != null && h != null && h > 0) (w.toFloat() / h).coerceIn(0.6f, 2.4f) else 16f / 9f
-    val boxRatio = if (playing && p.videoUrl == null && p.embedUrl != null && !hidden) 0.8f else ratio
     val hasMedia = p.videoUrl != null || p.embedUrl != null || p.image != null
     val shape = RoundedCornerShape(12.dp)
 
@@ -95,21 +93,15 @@ private fun PreviewBody(controller: AppController, p: LinkPreview) {
     ) {
         if (hasMedia) {
             Box(
-                Modifier.fillMaxWidth().aspectRatio(boxRatio).background(Color.Black),
+                Modifier.fillMaxWidth().aspectRatio(ratio).background(Color.Black),
                 contentAlignment = Alignment.Center,
             ) {
                 when {
                     hidden -> SensitiveCover(onReveal = { revealed = true })
-                    p.videoUrl != null -> {
-                        if (playing) NativeVideo(p.videoUrl) else PosterWithPlay(controller, p.image) { playing = true }
-                    }
-                    p.embedUrl != null -> {
-                        if (playing) {
-                            key(settings.blockAds) { EmbedWebView(p.url, settings.blockAds) }
-                        } else {
-                            PosterWithPlay(controller, p.image) { playing = true }
-                        }
-                    }
+                    p.videoUrl != null ->
+                        PosterWithPlay(controller, p.image) { controller.openPlayer(p.videoUrl, true) }
+                    p.embedUrl != null ->
+                        PosterWithPlay(controller, p.image) { controller.openPlayer(p.url, false) }
                     p.image != null -> RemoteImage(
                         controller, p.image,
                         Modifier.fillMaxSize().clickable { uriHandler.openUri(p.url) },
@@ -177,84 +169,8 @@ private fun RemoteImage(controller: AppController, url: String, modifier: Modifi
     }
 }
 
-@Composable
-private fun NativeVideo(url: String) {
-    var view by remember { mutableStateOf<VideoView?>(null) }
-    DisposableEffect(Unit) {
-        onDispose { view?.stopPlayback() }
-    }
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            VideoView(ctx).also { v ->
-                val controls = MediaController(ctx)
-                controls.setAnchorView(v)
-                v.setMediaController(controls)
-                v.setVideoURI(Uri.parse(url))
-                v.setOnPreparedListener { player ->
-                    player.isLooping = true
-                    v.start()
-                }
-                view = v
-            }
-        },
-    )
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun EmbedWebView(url: String, blockAds: Boolean) {
-    val startHost = remember(url) { Uri.parse(url).host }
-    var webView by remember { mutableStateOf<WebView?>(null) }
-    DisposableEffect(Unit) {
-        onDispose {
-            webView?.stopLoading()
-            webView?.destroy()
-        }
-    }
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            WebView(ctx).also { w ->
-                w.setBackgroundColor(android.graphics.Color.BLACK)
-                w.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-                w.webChromeClient = android.webkit.WebChromeClient()
-                // Some players refuse the "; wv" WebView marker in the user agent.
-                w.settings.userAgentString = w.settings.userAgentString.replace("; wv", "")
-                w.settings.javaScriptEnabled = true
-                w.settings.domStorageEnabled = true
-                w.settings.mediaPlaybackRequiresUserGesture = false
-                w.settings.javaScriptCanOpenWindowsAutomatically = false
-                w.settings.setSupportMultipleWindows(false)
-                w.settings.allowFileAccess = false
-                w.settings.allowContentAccess = false
-                w.webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?,
-                    ): WebResourceResponse? {
-                        if (blockAds && AdBlock.isBlocked(request?.url?.host)) {
-                            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                        }
-                        return null
-                    }
-
-                    // Stay on the same site (YouTube -> youtube.com / youtu.be redirects, consent pages);
-                    // anything else is an ad redirect and is blocked.
-                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                        if (request == null || !request.isForMainFrame) return false
-                        return !sameSite(request.url.host, startHost)
-                    }
-                }
-                w.loadUrl(url)
-                webView = w
-            }
-        },
-    )
-}
-
 /** True when both hosts share the same last two labels (m.youtube.com ~ www.youtube.com). */
-private fun sameSite(a: String?, b: String?): Boolean {
+internal fun sameSite(a: String?, b: String?): Boolean {
     if (a == null || b == null) return false
     fun root(h: String) = h.lowercase().split('.').takeLast(2).joinToString(".")
     val ra = root(a)

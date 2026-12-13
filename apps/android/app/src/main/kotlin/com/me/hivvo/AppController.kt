@@ -34,6 +34,8 @@ sealed interface Screen {
     data class Chat(val channel: ChannelInfo) : Screen
     data object Members : Screen
     data object SettingsScreen : Screen
+    /** Full-screen watching: [isFile] = direct video file, otherwise a web page in a WebView. */
+    data class Player(val url: String, val isFile: Boolean) : Screen
 }
 
 /**
@@ -291,6 +293,10 @@ class AppController(
         _screen.value = Screen.Members
     }
 
+    fun openPlayer(url: String, isFile: Boolean) {
+        _screen.value = Screen.Player(url, isFile)
+    }
+
     fun openSettings() {
         _screen.value = Screen.SettingsScreen
     }
@@ -298,7 +304,7 @@ class AppController(
     /** Back button behaviour: Members returns to the chat if one is open, everything else to Home. */
     fun back() {
         when (_screen.value) {
-            is Screen.Members -> {
+            is Screen.Members, is Screen.Player -> {
                 val open = _chat.value
                 val channel = _channels.value.firstOrNull { it.id == open?.channelId }
                 _screen.value = if (channel != null) Screen.Chat(channel) else Screen.Home

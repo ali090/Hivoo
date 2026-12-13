@@ -17,6 +17,7 @@ import com.me.hivvo.ui.HivvoLogo
 import com.me.hivvo.ui.HivvoTheme
 import com.me.hivvo.ui.HomeScreen
 import com.me.hivvo.ui.MembersScreen
+import com.me.hivvo.ui.PlayerScreen
 import com.me.hivvo.ui.SettingsScreen
 import androidx.compose.ui.unit.dp
 import org.koin.android.ext.android.inject
@@ -44,6 +45,7 @@ class MainActivity : ComponentActivity() {
                         is Screen.Chat -> ChatScreen(controller, current.channel)
                         Screen.Members -> MembersScreen(controller)
                         Screen.SettingsScreen -> SettingsScreen(controller)
+                        is Screen.Player -> PlayerScreen(controller, current.url, current.isFile)
                     }
                 }
             }
