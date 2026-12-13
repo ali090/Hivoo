@@ -327,3 +327,22 @@ label > span { display: block; margin-block-end: 6px; font-size: 0.85rem; color:
 .preview-text { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; color: inherit; text-decoration: none; }
 .preview-site { font-size: 0.72rem; opacity: 0.65; }
 .preview-desc { font-size: 0.82rem; opacity: 0.8; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Kick, QR, GIFs */
+.chip.danger { color: #ff6b7a; border-color: rgba(255, 107, 122, 0.5); }
+.head-actions { display: inline-flex; gap: 6px; }
+.qr-name { text-align: center; font-weight: 600; margin: 0 0 8px; }
+.qr-box { background: #fff; border-radius: 14px; padding: 8px; width: min(260px, 70vw); margin-inline: auto; }
+.qr-box svg { display: block; width: 100%; height: auto; }
+.qr-hint { text-align: center; color: var(--muted); margin: 10px 0 4px; font-size: 0.85rem; }
+.qr-link { display: block; text-align: center; font-size: 0.72rem; word-break: break-all; color: var(--muted); }
+.gif-btn { font-weight: 700; font-size: 0.72rem; }
+.gif-btn.on { background: var(--glass-strong); }
+.gif-picker { margin-block-end: 8px; padding: 10px; border-radius: 16px; max-height: 320px; overflow: auto; }
+.gif-head { display: flex; gap: 6px; align-items: center; margin-block-end: 8px; }
+.gif-head input { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--input-bg); color: var(--text); font: inherit; }
+.gif-grid { columns: 3 110px; column-gap: 6px; }
+.gif-cell { display: block; width: 100%; padding: 0; margin: 0 0 6px; border: 0; border-radius: 10px; overflow: hidden; background: var(--glass); cursor: pointer; break-inside: avoid; }
+.gif-cell img { display: block; width: 100%; height: auto; }
+.gif-more { display: block; margin: 8px auto 0; }
+.gif-message { display: block; max-width: min(260px, 100%); border-radius: 12px; }

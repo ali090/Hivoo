@@ -5,13 +5,27 @@ import { usePrefs } from "../prefs";
 import { Chat } from "./Chat";
 import { Logo } from "./Logo";
 import { Modal } from "./Modal";
+import { QrModal } from "./QrModal";
+
+const PENDING_INVITE_KEY = "hivvo.pendingInvite";
+
+/** Reads (and clears) an invite code saved by App when the page was opened on /join/CODE. */
+function takePendingInvite(): string | null {
+  try {
+    const code = sessionStorage.getItem(PENDING_INVITE_KEY);
+    sessionStorage.removeItem(PENDING_INVITE_KEY);
+    return code;
+  } catch {
+    return null;
+  }
+}
 
 interface ShellProps {
   user: User;
   onLogout: () => void;
 }
 
-type ModalKind = "server" | "channel" | null;
+type ModalKind = "server" | "channel" | "qr" | null;
 
 export function Shell({ user, onLogout }: ShellProps) {
   const { t, err, theme, toggleLang, toggleTheme, blurSensitive, toggleBlurSensitive } = usePrefs();
@@ -127,6 +141,42 @@ export function Shell({ user, onLogout }: ShellProps) {
     }
   }
 
+  async function kickMember(member: Member) {
+    if (!serverId || !window.confirm(`${member.username}\n${t("kickConfirm")}`)) return;
+    try {
+      await api.kickMember(serverId, member.userId);
+      refreshMembers();
+    } catch (e) {
+      showError(e);
+    }
+  }
+
+  // The server closed our socket because we were removed from the active community.
+  const handleKicked = useCallback(() => {
+    setToast(t("kickedNotice"));
+    api
+      .servers()
+      .then(({ servers }) => {
+        setServers(servers);
+        setServerId((current) => (servers.some((s) => s.id === current) ? current : (servers[0]?.id ?? null)));
+      })
+      .catch(showError);
+  }, [t, showError]);
+
+  // Invite link (/join/CODE) opened before or after logging in: join once the shell is ready.
+  useEffect(() => {
+    const code = takePendingInvite();
+    if (!code) return;
+    api
+      .joinServer(code)
+      .then(({ server: joined }) => {
+        enterServer(joined);
+        setToast(t("inviteJoined"));
+      })
+      .catch(showError);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function enterServer(info: ServerInfo) {
     setServers((list) => (list.some((s) => s.id === info.id) ? list : [...list, info]));
     setServerId(info.id);
@@ -157,9 +207,12 @@ export function Shell({ user, onLogout }: ShellProps) {
           <>
             <header className="channels-head">
               <strong dir="auto">{server.name}</strong>
-              <button className="chip" onClick={copyInvite}>
-                {copied ? t("copied") : t("copyInvite")}
-              </button>
+              <span className="head-actions">
+                <button className="chip" onClick={copyInvite}>
+                  {copied ? t("copied") : t("copyInvite")}
+                </button>
+                <button className="chip" title={t("qrTitle")} onClick={() => setModal("qr")}>QR</button>
+              </span>
             </header>
 
             <div className="section-title">
@@ -232,10 +285,13 @@ export function Shell({ user, onLogout }: ShellProps) {
         members={members}
         onRefreshMembers={refreshMembers}
         onChangeRole={changeRole}
+        onKick={kickMember}
+        onKicked={handleKicked}
         onIncoming={handleIncoming}
         onBack={() => setMobileView("nav")}
       />
 
+      {modal === "qr" && server && <QrModal code={server.inviteCode} name={server.name} onClose={() => setModal(null)} />}
       {modal === "server" && <ServerModal onClose={() => setModal(null)} onDone={enterServer} />}
       {modal === "channel" && serverId && (
         <ChannelModal

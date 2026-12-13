@@ -117,6 +117,21 @@ export class ChannelRoom extends DurableObject<Env> {
     }
   }
 
+  /** Called by the Worker when a member is removed from the community. */
+  async kickUser(userId: string): Promise<void> {
+    for (const ws of this.ctx.getWebSockets()) {
+      const who = ws.deserializeAttachment() as Attachment | null;
+      if (who?.userId === userId) {
+        try {
+          ws.close(4003, "kicked");
+        } catch {
+          // Already closed.
+        }
+      }
+    }
+    this.broadcastPresence();
+  }
+
   async webSocketClose(ws: WebSocket): Promise<void> {
     this.broadcastPresence(ws);
   }

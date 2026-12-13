@@ -74,6 +74,21 @@ export interface LinkPreview {
   sensitive: boolean;
 }
 
+/** One GIF from GET /api/gifs. */
+export interface GifResult {
+  id: string;
+  title: string;
+  /** Animated GIF to send (the URL itself is the message). */
+  url: string;
+  /** Still frame for the picker grid. */
+  still: string;
+  width: number;
+  height: number;
+}
+
+/** A message whose whole content is a GIF link is shown as an inline animated GIF. */
+export const GIF_URL_PATTERN = /^https:\/\/media\d*\.giphy\.com\/\S+\.(gif|webp)(\?\S*)?$/i;
+
 export const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🔥"] as const;
 
 export const LIMITS = {

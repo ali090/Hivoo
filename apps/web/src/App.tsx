@@ -4,6 +4,19 @@ import { ApiError, api, getToken, setToken } from "./api";
 import { Auth } from "./components/Auth";
 import { Shell } from "./components/Shell";
 
+/** Opening /join/CODE stores the code (it is used after login) and cleans the address bar. */
+function capturePendingInvite() {
+  const match = /^\/join\/([0-9a-fA-F]{8})\/?$/.exec(location.pathname);
+  if (!match) return;
+  try {
+    sessionStorage.setItem("hivvo.pendingInvite", match[1]!.toLowerCase());
+  } catch {
+    // Without sessionStorage the user can still enter the code by hand.
+  }
+  history.replaceState(null, "", "/");
+}
+capturePendingInvite();
+
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   // "checking" while we validate a saved token so the login form doesn't flash.

@@ -8,13 +8,21 @@ export type SocketStatus = "connecting" | "open" | "closed";
  * Connects to a channel's Durable Object over WebSocket, keeps the message list
  * in sync, and reconnects with exponential backoff when the connection drops.
  */
-export function useChannel(channelId: string | null, onIncoming: (message: ChatMessage) => void) {
+export function useChannel(
+  channelId: string | null,
+  onIncoming: (message: ChatMessage) => void,
+  onKicked?: () => void,
+) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [online, setOnline] = useState(0);
   const [status, setStatus] = useState<SocketStatus>("closed");
   const [error, setError] = useState<string | null>(null);
 
   const socketRef = useRef<WebSocket | null>(null);
+  const kickedRef = useRef(onKicked);
+  useEffect(() => {
+    kickedRef.current = onKicked;
+  }, [onKicked]);
   const incomingRef = useRef(onIncoming);
   useEffect(() => {
     incomingRef.current = onIncoming;
@@ -83,10 +91,15 @@ export function useChannel(channelId: string | null, onIncoming: (message: ChatM
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (socketRef.current === ws) socketRef.current = null;
         if (disposed) return;
         setStatus("closed");
+        // 4003: the server removed us from this community. Do not reconnect.
+        if (event.code === 4003) {
+          kickedRef.current?.();
+          return;
+        }
         attempt += 1;
         timer = window.setTimeout(connect, Math.min(1000 * 2 ** attempt, 15_000));
       };

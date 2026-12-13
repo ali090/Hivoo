@@ -1,6 +1,8 @@
+import { GifPicker } from "./GifPicker";
 import { LinkPreviewCard } from "./LinkPreview";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
+  GIF_URL_PATTERN,
   LIMITS,
   MENTION_PATTERN,
   REACTION_EMOJIS,
@@ -21,13 +23,15 @@ interface ChatProps {
   members: Member[];
   onRefreshMembers: () => void;
   onChangeRole: (member: Member, role: "moderator" | "member") => void;
+  onKick: (member: Member) => void;
+  onKicked: () => void;
   onIncoming: (message: ChatMessage) => void;
   onBack: () => void;
 }
 
-export function Chat({ channel, user, role, members, onRefreshMembers, onChangeRole, onIncoming, onBack }: ChatProps) {
+export function Chat({ channel, user, role, members, onRefreshMembers, onChangeRole, onKick, onKicked, onIncoming, onBack }: ChatProps) {
   const { t, err, lang } = usePrefs();
-  const { messages, online, status, error, clearError, send } = useChannel(channel?.id ?? null, onIncoming);
+  const { messages, online, status, error, clearError, send } = useChannel(channel?.id ?? null, onIncoming, onKicked);
   const [membersOpen, setMembersOpen] = useState(false);
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -125,6 +129,12 @@ export function Chat({ channel, user, role, members, onRefreshMembers, onChangeR
                       {m.role === "moderator" ? t("removeModerator") : t("makeModerator")}
                     </button>
                   )}
+                  {m.userId !== user.id &&
+                    ((role === "owner" && m.role !== "owner") || (role === "moderator" && m.role === "member")) && (
+                      <button className="chip danger" onClick={() => onKick(m)}>
+                        {t("kick")}
+                      </button>
+                    )}
                 </li>
               ))}
             </ul>
@@ -175,6 +185,7 @@ function Bubble({ message, mine, meId, canDelete, time, onSend }: BubbleProps) {
     }
   }
 
+  const isGif = GIF_URL_PATTERN.test(message.content.trim());
   const reactions = Object.entries(message.reactions).filter(([, ids]) => ids.length > 0);
 
   return (
@@ -197,10 +208,14 @@ function Bubble({ message, mine, meId, canDelete, time, onSend }: BubbleProps) {
             </div>
           </div>
         ) : (
-          message.content && <p className="text" dir="auto">{renderContent(message.content)}</p>
+          isGif ? (
+            <img className="gif-message" src={message.content.trim()} alt="GIF" loading="lazy" referrerPolicy="no-referrer" />
+          ) : (
+            message.content && <p className="text" dir="auto">{renderContent(message.content)}</p>
+          )
         )}
 
-        {!editing && <LinkPreviewCard content={message.content} />}
+        {!editing && !isGif && <LinkPreviewCard content={message.content} />}
 
         <span className="meta">
           {message.editedAt && <em>{t("edited")}</em>}
@@ -283,6 +298,7 @@ function Composer({ channelName, disabled, onSend, onForceScroll }: ComposerProp
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const [gifOpen, setGifOpen] = useState(false);
 
   useEffect(() => {
     const el = areaRef.current;
@@ -324,6 +340,17 @@ function Composer({ channelName, disabled, onSend, onForceScroll }: ComposerProp
 
   return (
     <div className="composer">
+      {gifOpen && (
+        <GifPicker
+          onClose={() => setGifOpen(false)}
+          onPick={(url) => {
+            if (onSend({ type: "send", content: url, imageUrl: null })) {
+              onForceScroll();
+              setGifOpen(false);
+            }
+          }}
+        />
+      )}
       {(imageUrl || uploading || error) && (
         <div className="composer-preview">
           {uploading && <span>{t("uploading")}</span>}
@@ -339,6 +366,7 @@ function Composer({ channelName, disabled, onSend, onForceScroll }: ComposerProp
       <div className="composer-row">
         <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden onChange={(e) => pickFile(e.target.files?.[0])} />
         <button className="icon-btn" title={t("attach")} onClick={() => fileRef.current?.click()}>📎</button>
+        <button className={`icon-btn gif-btn${gifOpen ? " on" : ""}`} title={t("gif")} onClick={() => setGifOpen((v) => !v)}>GIF</button>
         <textarea
           ref={areaRef}
           rows={1}

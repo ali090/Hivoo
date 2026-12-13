@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
-import { LIMITS, USERNAME_PATTERN, type Role } from "@hivvo/shared";
+import { LIMITS, USERNAME_PATTERN, type GifResult, type Role } from "@hivvo/shared";
 import {
   SESSION_TTL_MS,
   bearerToken,
@@ -19,7 +19,10 @@ interface AuthUser {
   username: string;
 }
 
-type AppEnv = { Bindings: Env; Variables: { user: AuthUser } };
+/** Worker secrets are not part of wrangler.jsonc, so they are declared here. */
+type AppBindings = Env & { GIPHY_API_KEY?: string };
+
+type AppEnv = { Bindings: AppBindings; Variables: { user: AuthUser } };
 
 const app = new Hono<AppEnv>();
 
@@ -302,6 +305,89 @@ app.patch("/api/servers/:id/members/:userId", requireAuth, async (c) => {
     .bind(body.role, serverId, targetId)
     .run();
   return c.json({ ok: true });
+});
+
+app.delete("/api/servers/:id/members/:userId", requireAuth, async (c) => {
+  const serverId = c.req.param("id");
+  const targetId = c.req.param("userId");
+  const me = c.get("user");
+
+  const myRole = await roleIn(c.env.DB, serverId, me.id);
+  if (myRole !== "owner" && myRole !== "moderator") return c.json({ error: "forbidden" }, 403);
+  if (targetId === me.id) return c.json({ error: "cannot_kick_self" }, 400);
+
+  const targetRole = await roleIn(c.env.DB, serverId, targetId);
+  if (!targetRole) return c.json({ error: "not_found" }, 404);
+  if (targetRole === "owner") return c.json({ error: "cannot_kick_owner" }, 400);
+  // Moderators can only remove regular members.
+  if (myRole === "moderator" && targetRole !== "member") return c.json({ error: "forbidden" }, 403);
+
+  await c.env.DB.prepare("DELETE FROM members WHERE server_id = ? AND user_id = ?").bind(serverId, targetId).run();
+
+  // Drop their open sockets right away; reconnecting fails because they are no longer a member.
+  const { results } = await c.env.DB.prepare("SELECT id FROM channels WHERE server_id = ?")
+    .bind(serverId)
+    .all<{ id: string }>();
+  c.executionCtx.waitUntil(
+    Promise.all(
+      results.map((channel) => c.env.CHANNEL.getByName(channel.id).kickUser(targetId).catch((e: unknown) => console.error("kickUser failed", e))),
+    ),
+  );
+  return c.json({ ok: true });
+});
+
+// ---- GIFs (Giphy proxy; the API key stays a Worker secret) ------------------
+
+app.get("/api/gifs", requireAuth, async (c) => {
+  const key = c.env.GIPHY_API_KEY;
+  if (!key) return c.json({ error: "gifs_unavailable" }, 503);
+
+  const q = (c.req.query("q") ?? "").trim().slice(0, 60);
+  const offset = Math.min(Math.max(Number.parseInt(c.req.query("offset") ?? "0", 10) || 0, 0), 450);
+  const limit = 24;
+  const params = new URLSearchParams({
+    api_key: key,
+    limit: String(limit),
+    offset: String(offset),
+    rating: "pg",
+    bundle: "messaging_non_clips",
+  });
+  if (q) params.set("q", q);
+  const endpoint = q ? "search" : "trending";
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  let data: { data?: Array<Record<string, any>>; pagination?: { total_count?: number } };
+  try {
+    const response = await fetch(`https://api.giphy.com/v1/gifs/${endpoint}?${params}`, { signal: controller.signal });
+    if (!response.ok) return c.json({ error: "gifs_failed" }, 502);
+    data = await response.json();
+  } catch {
+    return c.json({ error: "gifs_failed" }, 502);
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const gifs: GifResult[] = [];
+  for (const item of data.data ?? []) {
+    const img = item.images?.fixed_height;
+    const still = item.images?.fixed_height_still ?? item.images?.fixed_height_small_still;
+    if (typeof img?.url !== "string" || typeof still?.url !== "string") continue;
+    // Strip tracking query strings; only Giphy media hosts are accepted.
+    const url = img.url.split("?")[0] as string;
+    const stillUrl = still.url.split("?")[0] as string;
+    if (!/^https:\/\/media\d*\.giphy\.com\//.test(url) || !/^https:\/\/media\d*\.giphy\.com\//.test(stillUrl)) continue;
+    gifs.push({
+      id: String(item.id),
+      title: String(item.title ?? "").slice(0, 100),
+      url,
+      still: stillUrl,
+      width: Number(img.width) || 200,
+      height: Number(img.height) || 200,
+    });
+  }
+  const total = data.pagination?.total_count ?? 0;
+  return c.json({ gifs, next: offset + limit < total ? offset + limit : null });
 });
 
 // ---- images (R2) ---------------------------------------------------------

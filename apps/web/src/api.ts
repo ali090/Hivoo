@@ -1,4 +1,4 @@
-import type { ChannelInfo, LinkPreview, Member, Role, ServerInfo, User } from "@hivvo/shared";
+import type { ChannelInfo, GifResult, LinkPreview, Member, Role, ServerInfo, User } from "@hivvo/shared";
 
 const TOKEN_KEY = "hivvo.token";
 
@@ -73,6 +73,14 @@ export const api = {
   members: (serverId: string) => request<{ members: Member[] }>(`/api/servers/${serverId}/members`),
   setRole: (serverId: string, userId: string, role: Exclude<Role, "owner">) =>
     request<{ ok: true }>(`/api/servers/${serverId}/members/${userId}`, json("PATCH", { role })),
+
+  kickMember: (serverId: string, userId: string) =>
+    request<{ ok: true }>(`/api/servers/${serverId}/members/${userId}`, { method: "DELETE" }),
+
+  gifs: (q: string, offset = 0) =>
+    request<{ gifs: GifResult[]; next: number | null }>(
+      `/api/gifs?q=${encodeURIComponent(q)}&offset=${offset}`,
+    ),
 
   preview: (url: string) =>
     request<{ preview: LinkPreview | null }>(`/api/preview?url=${encodeURIComponent(url)}`),
