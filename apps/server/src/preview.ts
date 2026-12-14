@@ -332,6 +332,27 @@ async function redgifsVideo(page: URL): Promise<{ url: string; width: number | n
   }
 }
 
+/**
+ * Fallback when the RedGifs API is unavailable: the page meta points at "Name-silent.mp4"; the full
+ * file with sound (if the clip has any) is "Name.mp4" on the same host. Used only if it really exists.
+ */
+async function redgifsFullFile(silentUrl: string): Promise<string | null> {
+  if (!/-(silent|mobile)\.mp4$/i.test(silentUrl)) return null;
+  const full = silentUrl.replace(/-(silent|mobile)\.mp4$/i, ".mp4");
+  try {
+    const res = await fetch(full, {
+      headers: { range: "bytes=0-0", referer: "https://www.redgifs.com/" },
+      signal: AbortSignal.timeout(4000),
+    });
+    res.body?.cancel().catch(() => {});
+    const type = (res.headers.get("content-type") ?? "").toLowerCase();
+    if ((res.status === 200 || res.status === 206) && type.startsWith("video/")) return full;
+  } catch (e) {
+    console.error("redgifs full-file check failed", e);
+  }
+  return null;
+}
+
 export interface PreviewOptions {
   /** Tests only: allow localhost targets. */
   allowPrivate?: boolean;
@@ -435,6 +456,8 @@ export async function buildPreview(rawUrl: string, options: PreviewOptions = {})
       embedUrl = null;
       resolvedW = full.width;
       resolvedH = full.height;
+    } else if (videoUrl) {
+      videoUrl = (await redgifsFullFile(videoUrl)) ?? videoUrl;
     }
   }
 

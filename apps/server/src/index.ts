@@ -104,7 +104,7 @@ app.get("/api/preview", requireAuth, async (c) => {
 
   // Cache for an hour so a popular link is fetched once, not once per viewer.
   const cache = caches.default;
-  const cacheKey = new Request(`https://hivvo-preview.invalid/?v=3&u=${encodeURIComponent(raw)}`);
+  const cacheKey = new Request(`https://hivvo-preview.invalid/?v=4&u=${encodeURIComponent(raw)}`);
   const cached = await cache.match(cacheKey);
   if (cached) return new Response(cached.body, cached);
 
