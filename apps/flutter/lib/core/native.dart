@@ -57,6 +57,31 @@ class Native {
     } catch (_) {}
   }
 
+  /// All saved key/value pairs (Android SharedPreferences, kept in Kotlin so no plugin is needed).
+  static Future<Map<String, String>> prefsAll() async {
+    if (!supported) return {};
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>('prefsAll');
+      return {for (final e in (raw ?? const {}).entries) e.key.toString(): e.value.toString()};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> prefsPut(String key, String? value) async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod('prefsPut', {'key': key, 'value': value});
+    } catch (_) {}
+  }
+
+  static Future<void> openUrl(String url) async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod('openUrl', url);
+    } catch (_) {}
+  }
+
   /// Start the weekly ad-host list refresh on the Kotlin side.
   static Future<void> refreshBlocklist() async {
     if (!supported) return;

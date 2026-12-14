@@ -1,11 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:video_player/video_player.dart';
 
 import '../core/controller.dart';
 import '../core/native.dart';
-import 'link_preview_card.dart';
+import '../core/kv_native.dart' if (dart.library.js_interop) '../core/kv_web.dart' show openExternal;
 import 'theme.dart';
 import 'web_embed_stub.dart' if (dart.library.js_interop) 'web_embed_web.dart';
 
@@ -20,9 +19,6 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  VideoPlayerController? _video;
-  bool _failed = false;
-
   AppController get _c => widget.controller;
 
   @override
@@ -30,23 +26,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     Native.setPlayerActive(true);
-    if (_c.playerIsFile && _c.playerUrl != null) {
-      final v = VideoPlayerController.networkUrl(Uri.parse(_c.playerUrl!));
-      _video = v;
-      v.initialize().then((_) {
-        if (!mounted) return;
-        v.setLooping(true);
-        v.play();
-        setState(() {});
-      }).catchError((_) {
-        if (mounted) setState(() => _failed = true);
-      });
-    }
   }
 
   @override
   void dispose() {
-    _video?.dispose();
     Native.setPlayerActive(false);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setPreferredOrientations(const []);
@@ -64,39 +47,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Widget _content() {
     final url = _c.playerUrl ?? '';
-    if (_c.playerIsFile) {
-      final v = _video;
-      if (_failed) {
-        return Center(
-          child: TextButton(
-            onPressed: () => openExternal(url),
-            child: Text(context.s.t('playVideo'), style: const TextStyle(color: Colors.white)),
-          ),
-        );
-      }
-      if (v == null || !v.value.isInitialized) {
-        return const Center(child: CircularProgressIndicator(color: Colors.white));
-      }
-      return GestureDetector(
-        onTap: () {
-          v.value.isPlaying ? v.pause() : v.play();
-          setState(() {});
-        },
-        child: Stack(
-          alignment: Alignment.bottomCenter,
-          children: [
-            Center(child: AspectRatio(aspectRatio: v.value.aspectRatio, child: VideoPlayer(v))),
-            VideoProgressIndicator(v, allowScrubbing: true),
-            if (!v.value.isPlaying)
-              const Center(child: Icon(Icons.play_arrow, color: Colors.white70, size: 72)),
-          ],
-        ),
-      );
+    if (kIsWeb) {
+      return _c.playerIsFile ? buildWebVideo(url) : buildWebEmbed(_c.playerEmbed ?? url);
     }
-    if (kIsWeb) return buildWebEmbed(_c.playerEmbed ?? url);
     if (Native.supported) {
+      // Direct video files use the native VideoView (no ads); pages use the ad-block WebView.
       return AndroidView(
-        viewType: 'hivvo/webview',
+        viewType: _c.playerIsFile ? 'hivvo/video' : 'hivvo/webview',
         creationParams: <String, dynamic>{'url': url, 'blockAds': _c.settings.blockAds},
         creationParamsCodec: const StandardMessageCodec(),
       );

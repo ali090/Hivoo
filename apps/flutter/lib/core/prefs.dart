@@ -1,5 +1,4 @@
-import 'package:shared_preferences/shared_preferences.dart';
-
+import 'kv_native.dart' if (dart.library.js_interop) 'kv_web.dart';
 import 'models.dart';
 
 class Settings {
@@ -37,48 +36,58 @@ class Settings {
       );
 }
 
-/// Token + settings only; no messages are cached on disk.
+/// Token + settings only; no messages are cached on disk. Values live in a small string map that is
+/// loaded once at startup and written through [kvPut] (Android SharedPreferences / web localStorage).
 class Prefs {
-  Prefs(this._p);
-  final SharedPreferences _p;
+  Prefs(this._m);
+  final Map<String, String> _m;
 
-  static Future<Prefs> open() async => Prefs(await SharedPreferences.getInstance());
+  static Future<Prefs> open() async => Prefs(Map<String, String>.of(await kvLoadAll()));
+
+  void _put(String key, String? value) {
+    if (value == null) {
+      _m.remove(key);
+    } else {
+      _m[key] = value;
+    }
+    kvPut(key, value);
+  }
 
   Settings loadSettings() => Settings(
-        theme: _p.getString('theme') ?? 'system',
-        language: _p.getString('language') ?? 'system',
-        accent: _p.getInt('accent') ?? 0xFF19D3C5,
-        chatBackground: _p.getString('chatBackground') ?? 'glow',
-        blurSensitive: _p.getBool('blurSensitive') ?? true,
-        blockAds: _p.getBool('blockAds') ?? true,
+        theme: _m['theme'] ?? 'system',
+        language: _m['language'] ?? 'system',
+        accent: int.tryParse(_m['accent'] ?? '') ?? 0xFF19D3C5,
+        chatBackground: _m['chatBackground'] ?? 'glow',
+        blurSensitive: _m['blurSensitive'] != 'false',
+        blockAds: _m['blockAds'] != 'false',
       );
 
   Future<void> saveSettings(Settings s) async {
-    await _p.setString('theme', s.theme);
-    await _p.setString('language', s.language);
-    await _p.setInt('accent', s.accent);
-    await _p.setString('chatBackground', s.chatBackground);
-    await _p.setBool('blurSensitive', s.blurSensitive);
-    await _p.setBool('blockAds', s.blockAds);
+    _put('theme', s.theme);
+    _put('language', s.language);
+    _put('accent', s.accent.toString());
+    _put('chatBackground', s.chatBackground);
+    _put('blurSensitive', s.blurSensitive.toString());
+    _put('blockAds', s.blockAds.toString());
   }
 
   Session? loadSession() {
-    final token = _p.getString('token');
-    final id = _p.getString('userId');
-    final name = _p.getString('username');
+    final token = _m['token'];
+    final id = _m['userId'];
+    final name = _m['username'];
     if (token == null || id == null || name == null) return null;
     return Session(token, id, name);
   }
 
   Future<void> saveSession(Session s) async {
-    await _p.setString('token', s.token);
-    await _p.setString('userId', s.userId);
-    await _p.setString('username', s.username);
+    _put('token', s.token);
+    _put('userId', s.userId);
+    _put('username', s.username);
   }
 
   Future<void> clearSession() async {
-    await _p.remove('token');
-    await _p.remove('userId');
-    await _p.remove('username');
+    _put('token', null);
+    _put('userId', null);
+    _put('username', null);
   }
 }

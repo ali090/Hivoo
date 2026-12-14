@@ -37,6 +37,27 @@ class MainActivity : FlutterActivity() {
                     enterPip()
                     result.success(null)
                 }
+                "prefsAll" -> result.success(prefs().all.mapValues { it.value.toString() })
+                "prefsPut" -> {
+                    val key = call.argument<String>("key")
+                    val value = call.argument<String>("value")
+                    if (key != null) {
+                        val editor = prefs().edit()
+                        if (value == null) editor.remove(key) else editor.putString(key, value)
+                        editor.apply()
+                    }
+                    result.success(null)
+                }
+                "openUrl" -> {
+                    try {
+                        val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(call.arguments as String))
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(i)
+                    } catch (e: Exception) {
+                        // No app can open it: ignore.
+                    }
+                    result.success(null)
+                }
                 "refreshBlocklist" -> {
                     AdBlock.refresh(applicationContext)
                     result.success(null)
@@ -44,8 +65,9 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
-        flutterEngine.platformViewsController.registry
-            .registerViewFactory("hivvo/webview", AdBlockWebViewFactory())
+        val registry = flutterEngine.platformViewsController.registry
+        registry.registerViewFactory("hivvo/webview", AdBlockWebViewFactory())
+        registry.registerViewFactory("hivvo/video", NativeVideoViewFactory())
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +80,8 @@ class MainActivity : FlutterActivity() {
         val code = inviteCode(intent)
         if (code != null) channel?.invokeMethod("invite", code)
     }
+
+    private fun prefs() = getSharedPreferences("hivvo", MODE_PRIVATE)
 
     private fun inviteCode(intent: Intent?): String? {
         val data = intent?.data ?: return null

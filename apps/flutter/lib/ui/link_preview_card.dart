@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
-
 import '../core/controller.dart';
+import '../core/kv_native.dart' if (dart.library.js_interop) '../core/kv_web.dart' show openExternal;
 import '../core/models.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -12,12 +11,6 @@ final RegExp _trailing = RegExp(r'''[).,!?؟،;:'"]+$''');
 String? firstUrl(String content) {
   final m = _urlRegex.firstMatch(content);
   return m?.group(0)?.replaceAll(_trailing, '');
-}
-
-Future<void> openExternal(String url) async {
-  final uri = Uri.tryParse(url);
-  if (uri == null) return;
-  await launchUrl(uri, mode: LaunchMode.externalApplication);
 }
 
 /// Preview card for the first link in a message. Direct video and embeds open the full-screen

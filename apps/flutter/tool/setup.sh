@@ -22,7 +22,7 @@ fi
 
 kt=android/app/src/main/kotlin/com/me/hivvo
 mkdir -p "$kt"
-cp native/android/MainActivity.kt native/android/AdBlock.kt native/android/AdBlockWebView.kt "$kt"/
+cp native/android/*.kt "$kt"/
 cp native/android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
 
 # androidx.webkit gives the ad blocker document-start scripts.

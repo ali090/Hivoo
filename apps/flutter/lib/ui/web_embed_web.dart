@@ -37,3 +37,23 @@ Widget buildWebEmbed(String url) {
   }
   return HtmlElementView(viewType: viewType);
 }
+
+/// Direct video file in a native <video> element (controls, loop, no ads).
+Widget buildWebVideo(String url) {
+  final viewType = 'hivvo-video-${url.hashCode}';
+  if (_registered.add(viewType)) {
+    ui_web.platformViewRegistry.registerViewFactory(viewType, (int id) {
+      final video = web.HTMLVideoElement()
+        ..src = url
+        ..controls = true
+        ..autoplay = true
+        ..loop = true;
+      video.setAttribute('playsinline', 'true');
+      video.style.width = '100%';
+      video.style.height = '100%';
+      video.style.backgroundColor = 'black';
+      return video;
+    });
+  }
+  return HtmlElementView(viewType: viewType);
+}
