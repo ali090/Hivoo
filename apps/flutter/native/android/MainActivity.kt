@@ -58,6 +58,15 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(null)
                 }
+                "openPlayer" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val intent = Intent(this, PlayerActivity::class.java)
+                        .putExtra("url", args?.get("url") as? String)
+                        .putExtra("isFile", args?.get("isFile") as? Boolean ?: false)
+                        .putExtra("blockAds", args?.get("blockAds") as? Boolean ?: true)
+                    startActivity(intent)
+                    result.success(null)
+                }
                 "refreshBlocklist" -> {
                     AdBlock.refresh(applicationContext)
                     result.success(null)

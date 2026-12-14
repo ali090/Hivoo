@@ -347,6 +347,11 @@ class AppController extends ChangeNotifier {
 
   /// [url] is the video file or the original page; [embed] the embeddable player (web only).
   void openPlayer(String url, bool isFile, {String? embed}) {
+    if (Native.supported) {
+      // Android plays in its own native screen.
+      Native.openPlayer(url, isFile, settings.blockAds);
+      return;
+    }
     playerUrl = url;
     playerEmbed = embed;
     playerIsFile = isFile;

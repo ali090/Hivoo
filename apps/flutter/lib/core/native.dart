@@ -82,6 +82,14 @@ class Native {
     } catch (_) {}
   }
 
+  /// Opens the full-screen native player (its own Android screen) for a video file or a page.
+  static Future<void> openPlayer(String url, bool isFile, bool blockAds) async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod('openPlayer', {'url': url, 'isFile': isFile, 'blockAds': blockAds});
+    } catch (_) {}
+  }
+
   /// Start the weekly ad-host list refresh on the Kotlin side.
   static Future<void> refreshBlocklist() async {
     if (!supported) return;
