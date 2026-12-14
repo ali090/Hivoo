@@ -25,6 +25,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -76,6 +77,7 @@ class NativeVideoView(private val context: Context, url: String) : PlatformView 
     private var speed = 1f
     private var holding = false
     private var pip = false
+    private var noAudio = false
 
     private val speeds = listOf(1f, 1.5f, 2f, 0.5f)
 
@@ -162,6 +164,16 @@ class NativeVideoView(private val context: Context, url: String) : PlatformView 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 refresh()
                 if (isPlaying) scheduleHide()
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val hasAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
+                val known = tracks.groups.isNotEmpty()
+                if (known && !hasAudio) {
+                    noAudio = true
+                    muteIcon.alpha = 0.35f
+                    flash("هذا الملف بدون صوت", keep = false)
+                }
             }
 
             override fun onVideoSizeChanged(size: VideoSize) {
