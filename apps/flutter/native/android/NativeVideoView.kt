@@ -48,7 +48,9 @@ class NativeVideoViewFactory : PlatformViewFactory(StandardMessageCodec.INSTANCE
  * seek bar with buffering, speed, mute, fit/fill, double-tap to skip, hold for 2x, swipe the left
  * side for brightness and the right side for volume. Auto-hides its controls, loops short clips.
  */
-class NativeVideoView(private val context: Context, url: String) : PlatformView {
+class NativeVideoView(private val context: Context, private val mediaUrl: String) : PlatformView {
+    private val url = mediaUrl
+
     private val root = FrameLayout(context)
     private val handler = Handler(Looper.getMainLooper())
     private val surface = SurfaceView(context)
@@ -172,7 +174,7 @@ class NativeVideoView(private val context: Context, url: String) : PlatformView 
                 if (known && !hasAudio) {
                     noAudio = true
                     muteIcon.alpha = 0.35f
-                    flash("هذا الملف بدون صوت", keep = false)
+                    flash("هذا الملف بدون صوت\n" + (android.net.Uri.parse(mediaUrl).lastPathSegment ?: ""), keep = false)
                 }
             }
 

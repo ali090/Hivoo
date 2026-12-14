@@ -308,19 +308,26 @@ async function redgifsVideo(page: URL): Promise<{ url: string; width: number | n
   if (!match) return null;
   try {
     const auth = await fetch("https://api.redgifs.com/v2/auth/temporary", { signal: AbortSignal.timeout(5000) });
-    if (!auth.ok) return null;
+    if (!auth.ok) {
+      console.error("redgifs auth failed", auth.status);
+      return null;
+    }
     const { token } = (await auth.json()) as { token?: string };
     if (!token) return null;
     const res = await fetch(`https://api.redgifs.com/v2/gifs/${match[1]!.toLowerCase()}`, {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(5000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.error("redgifs gif failed", res.status);
+      return null;
+    }
     const body = (await res.json()) as { gif?: { urls?: { hd?: string; sd?: string }; width?: number; height?: number } };
     const url = toHttps(body.gif?.urls?.hd ?? body.gif?.urls?.sd ?? null);
     if (!url || !hostMatches(new URL(url).hostname.toLowerCase(), ["redgifs.com"])) return null;
     return { url, width: body.gif?.width ?? null, height: body.gif?.height ?? null };
-  } catch {
+  } catch (e) {
+    console.error("redgifs resolve failed", e);
     return null;
   }
 }
