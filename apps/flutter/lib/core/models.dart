@@ -1,0 +1,191 @@
+class Roles {
+  static const owner = 'owner';
+  static const moderator = 'moderator';
+  static const member = 'member';
+}
+
+bool canModerate(String? role) => role == Roles.owner || role == Roles.moderator;
+
+const reactionEmojis = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
+const messageLimit = 4000;
+
+/// Mirrors GIF_URL_PATTERN in packages/shared: a message that is only a Giphy media URL.
+final gifUrlRegex = RegExp(
+  r'^https://media\d*\.giphy\.com/\S+\.(gif|webp)(\?\S*)?$',
+  caseSensitive: false,
+);
+
+class AppUser {
+  final String id;
+  final String username;
+  const AppUser(this.id, this.username);
+}
+
+class Session {
+  final String token;
+  final String userId;
+  final String username;
+  const Session(this.token, this.userId, this.username);
+}
+
+class ServerInfo {
+  final String id;
+  final String name;
+  final String role;
+  final String inviteCode;
+  const ServerInfo(this.id, this.name, this.role, this.inviteCode);
+
+  factory ServerInfo.fromJson(Map<String, dynamic> j) => ServerInfo(
+        j['id'] as String,
+        j['name'] as String,
+        (j['role'] as String?) ?? Roles.member,
+        (j['inviteCode'] as String?) ?? '',
+      );
+}
+
+class ChannelInfo {
+  final String id;
+  final String serverId;
+  final String name;
+  const ChannelInfo(this.id, this.serverId, this.name);
+
+  factory ChannelInfo.fromJson(Map<String, dynamic> j) =>
+      ChannelInfo(j['id'] as String, j['serverId'] as String, j['name'] as String);
+}
+
+class Member {
+  final String userId;
+  final String username;
+  final String role;
+  const Member(this.userId, this.username, this.role);
+
+  factory Member.fromJson(Map<String, dynamic> j) =>
+      Member(j['userId'] as String, j['username'] as String, j['role'] as String);
+
+  Member withRole(String r) => Member(userId, username, r);
+}
+
+class ChatMessage {
+  final String id;
+  final String userId;
+  final String username;
+  final String content;
+  final int createdAt;
+  final int? editedAt;
+  final List<String> mentions;
+  final Map<String, List<String>> reactions;
+
+  const ChatMessage({
+    required this.id,
+    required this.userId,
+    required this.username,
+    required this.content,
+    required this.createdAt,
+    this.editedAt,
+    this.mentions = const [],
+    this.reactions = const {},
+  });
+
+  factory ChatMessage.fromJson(Map<String, dynamic> j) {
+    final rawReactions = (j['reactions'] as Map?) ?? const {};
+    return ChatMessage(
+      id: j['id'] as String,
+      userId: j['userId'] as String,
+      username: j['username'] as String,
+      content: (j['content'] as String?) ?? '',
+      createdAt: (j['createdAt'] as num?)?.toInt() ?? 0,
+      editedAt: (j['editedAt'] as num?)?.toInt(),
+      mentions: ((j['mentions'] as List?) ?? const []).map((e) => e.toString()).toList(),
+      reactions: {
+        for (final e in rawReactions.entries)
+          e.key.toString(): ((e.value as List?) ?? const []).map((u) => u.toString()).toList(),
+      },
+    );
+  }
+
+  ChatMessage withReactions(Map<String, List<String>> r) => ChatMessage(
+        id: id,
+        userId: userId,
+        username: username,
+        content: content,
+        createdAt: createdAt,
+        editedAt: editedAt,
+        mentions: mentions,
+        reactions: r,
+      );
+}
+
+class LinkPreview {
+  final String url;
+  final String? title;
+  final String? description;
+  final String? image;
+  final String? siteName;
+  final String? videoUrl;
+  final String? embedUrl;
+  final int? width;
+  final int? height;
+  final bool sensitive;
+
+  const LinkPreview({
+    required this.url,
+    this.title,
+    this.description,
+    this.image,
+    this.siteName,
+    this.videoUrl,
+    this.embedUrl,
+    this.width,
+    this.height,
+    this.sensitive = false,
+  });
+
+  factory LinkPreview.fromJson(Map<String, dynamic> j) => LinkPreview(
+        url: j['url'] as String,
+        title: j['title'] as String?,
+        description: j['description'] as String?,
+        image: j['image'] as String?,
+        siteName: j['siteName'] as String?,
+        videoUrl: j['videoUrl'] as String?,
+        embedUrl: j['embedUrl'] as String?,
+        width: (j['width'] as num?)?.toInt(),
+        height: (j['height'] as num?)?.toInt(),
+        sensitive: (j['sensitive'] as bool?) ?? false,
+      );
+
+  bool get hasContent => title != null || image != null || videoUrl != null || embedUrl != null;
+}
+
+class GifResult {
+  final String id;
+  final String title;
+  final String url;
+  final String still;
+  final int width;
+  final int height;
+  const GifResult(this.id, this.title, this.url, this.still, this.width, this.height);
+
+  factory GifResult.fromJson(Map<String, dynamic> j) => GifResult(
+        j['id'].toString(),
+        (j['title'] as String?) ?? '',
+        j['url'] as String,
+        j['still'] as String,
+        (j['width'] as num?)?.toInt() ?? 0,
+        (j['height'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class GifPage {
+  final List<GifResult> gifs;
+  final int? next;
+  const GifPage(this.gifs, this.next);
+}
+
+/// Thrown for every failed API call. [code] is the server's error code, or "network".
+class ApiException implements Exception {
+  final String code;
+  final int status;
+  const ApiException(this.code, this.status);
+  @override
+  String toString() => 'ApiException($code, $status)';
+}

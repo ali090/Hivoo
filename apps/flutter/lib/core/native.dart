@@ -1,0 +1,67 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// Bridge to the small Kotlin layer (Android only; every call is a no-op elsewhere):
+/// invite links, picture-in-picture, ad-block host list.
+class Native {
+  static const MethodChannel _channel = MethodChannel('hivvo/native');
+
+  static bool get supported => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  /// Called with the invite code when a `/join/CODE` or `hivvo://join/CODE` link opens the app.
+  static void Function(String code)? onInvite;
+
+  /// Called when the activity enters/leaves picture-in-picture.
+  static void Function(bool inPip)? onPip;
+
+  static void init() {
+    if (!supported) return;
+    _channel.setMethodCallHandler((call) async {
+      switch (call.method) {
+        case 'invite':
+          final code = call.arguments as String?;
+          if (code != null) onInvite?.call(code);
+          break;
+        case 'pip':
+          onPip?.call(call.arguments == true);
+          break;
+      }
+      return null;
+    });
+  }
+
+  /// Link that launched the app (cold start), if any.
+  static Future<String?> initialInvite() async {
+    if (!supported) return null;
+    try {
+      return await _channel.invokeMethod<String>('initialInvite');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Tell Kotlin whether a video is on screen, so leaving the app starts picture-in-picture.
+  static Future<void> setPlayerActive(bool active) async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod('setPlayerActive', active);
+    } catch (_) {}
+  }
+
+  static Future<void> enterPip() async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod('enterPip');
+    } catch (_) {}
+  }
+
+  /// Start the weekly ad-host list refresh on the Kotlin side.
+  static Future<void> refreshBlocklist() async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod('refreshBlocklist');
+    } catch (_) {}
+  }
+}
