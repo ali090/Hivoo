@@ -130,6 +130,7 @@ class PlayerActivity : Activity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         buttons?.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
+        (content as? NativeVideoView)?.setPip(isInPictureInPictureMode)
     }
 
     override fun onDestroy() {
