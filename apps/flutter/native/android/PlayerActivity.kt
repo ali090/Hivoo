@@ -15,7 +15,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
 import io.flutter.plugin.platform.PlatformView
 
 /**
@@ -54,10 +53,11 @@ class PlayerActivity : Activity() {
 
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
-        row.addView(button("✕") { finish() })
-        row.addView(button("⟳") { rotate() })
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) row.addView(button("⧉") { enterPip() })
+        row.addView(button(IconView.Kind.CLOSE) { finish() })
+        row.addView(button(IconView.Kind.ROTATE) { rotate() })
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) row.addView(button(IconView.Kind.PIP) { enterPip() })
         buttons = row
+        (view as? NativeVideoView)?.onControlsChanged = { visible -> row.visibility = if (visible) View.VISIBLE else View.GONE }
         root.addView(
             row,
             FrameLayout.LayoutParams(
@@ -69,21 +69,17 @@ class PlayerActivity : Activity() {
         hideBars()
     }
 
-    private fun button(label: String, onClick: () -> Unit): TextView {
-        val t = TextView(this)
-        t.text = label
-        t.setTextColor(Color.WHITE)
-        t.textSize = 18f
-        t.gravity = Gravity.CENTER
-        t.background = GradientDrawable().apply {
+    private fun button(kind: IconView.Kind, onClick: () -> Unit): View {
+        val v = IconView(this, kind)
+        v.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.argb(140, 0, 0, 0))
+            setColor(Color.argb(120, 0, 0, 0))
         }
-        t.setOnClickListener { onClick() }
-        val lp = LinearLayout.LayoutParams(dp(40), dp(40))
+        v.setOnClickListener { onClick() }
+        val lp = LinearLayout.LayoutParams(dp(42), dp(42))
         lp.marginEnd = dp(8)
-        t.layoutParams = lp
-        return t
+        v.layoutParams = lp
+        return v
     }
 
     private fun rotate() {
@@ -131,6 +127,14 @@ class PlayerActivity : Activity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         buttons?.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
         (content as? NativeVideoView)?.setPip(isInPictureInPictureMode)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Pause when the screen is left (but keep playing in the picture-in-picture window).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !isInPictureInPictureMode) {
+            (content as? NativeVideoView)?.pause()
+        }
     }
 
     override fun onDestroy() {

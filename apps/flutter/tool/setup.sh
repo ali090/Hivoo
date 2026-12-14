@@ -25,14 +25,23 @@ mkdir -p "$kt"
 cp native/android/*.kt "$kt"/
 cp native/android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
 
-# androidx.webkit gives the ad blocker document-start scripts.
-if ! grep -q "androidx.webkit" android/app/build.gradle* 2>/dev/null; then
-  if [ -f android/app/build.gradle.kts ]; then
-    printf '\ndependencies {\n    implementation("androidx.webkit:webkit:1.11.0")\n}\n' >> android/app/build.gradle.kts
-  elif [ -f android/app/build.gradle ]; then
-    printf "\ndependencies {\n    implementation 'androidx.webkit:webkit:1.11.0'\n}\n" >> android/app/build.gradle
-  fi
-fi
+# Extra Android libraries for the Kotlin layer: androidx.webkit (ad-block scripts at page start)
+# and Media3 ExoPlayer (the video player).
+add_dep() {
+  local dep="$1" file
+  for file in android/app/build.gradle.kts android/app/build.gradle; do
+    [ -f "$file" ] || continue
+    grep -q "$dep" "$file" && return 0
+    if [[ "$file" == *.kts ]]; then
+      printf '\ndependencies {\n    implementation("%s")\n}\n' "$dep" >> "$file"
+    else
+      printf "\ndependencies {\n    implementation '%s'\n}\n" "$dep" >> "$file"
+    fi
+    return 0
+  done
+}
+add_dep "androidx.webkit:webkit:1.11.0"
+add_dep "androidx.media3:media3-exoplayer:1.4.1"
 
 flutter pub get
 echo
