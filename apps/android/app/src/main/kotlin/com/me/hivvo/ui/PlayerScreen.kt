@@ -2,6 +2,8 @@ package com.me.hivvo.ui
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.os.Build
+import com.me.hivvo.MainActivity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
@@ -75,7 +77,8 @@ fun PlayerScreen(controller: AppController, url: String, isFile: Boolean) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (isFile) FullVideo(url) else FullWebPage(url, settings.blockAds)
 
-        Row(Modifier.align(Alignment.TopStart).padding(10.dp)) {
+        val inPip by controller.inPip.collectAsState()
+        if (!inPip) Row(Modifier.align(Alignment.TopStart).padding(10.dp)) {
             RoundButton("✕") { controller.back() }
             Box(Modifier.size(8.dp))
             RoundButton("⟳") {
@@ -85,6 +88,10 @@ fun PlayerScreen(controller: AppController, url: String, isFile: Boolean) {
                 } else {
                     ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                 }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Box(Modifier.size(8.dp))
+                RoundButton("⧉") { (activity as? MainActivity)?.enterPip() }
             }
         }
     }

@@ -36,6 +36,7 @@ class ChatSession(
     private val token: String,
     val channelId: String,
     private val scope: CoroutineScope,
+    private val onKicked: () -> Unit = {},
 ) {
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     private val _online = MutableStateFlow(0)
@@ -46,6 +47,11 @@ class ChatSession(
     val online: StateFlow<Int> = _online
     val status: StateFlow<SocketStatus> = _status
     val error: StateFlow<String?> = _error
+
+    private companion object {
+        /** Close code the server uses when a member is removed from the community. */
+        const val KICKED_CODE: Short = 4003
+    }
 
     private val outbox = Channel<String>(Channel.BUFFERED)
     private var job: Job? = null
@@ -58,6 +64,7 @@ class ChatSession(
         if (job != null) return
         job = scope.launch {
             var attempt = 0
+            var wasKicked = false
             while (isActive) {
                 _status.value = SocketStatus.Connecting
                 try {
@@ -73,6 +80,8 @@ class ChatSession(
                             for (frame in incoming) {
                                 if (frame is Frame.Text) handle(frame.readText())
                             }
+                            val reason = closeReason.await()
+                            if (reason != null && reason.code == KICKED_CODE) wasKicked = true
                         } finally {
                             sender.cancel()
                         }
@@ -83,6 +92,11 @@ class ChatSession(
                     // Fall through to the retry delay below.
                 }
                 if (!isActive) break
+                if (wasKicked) {
+                    _status.value = SocketStatus.Closed
+                    onKicked()
+                    break
+                }
                 _status.value = SocketStatus.Closed
                 val wait = minOf(1000L shl minOf(attempt, 4), 15_000L)
                 attempt++

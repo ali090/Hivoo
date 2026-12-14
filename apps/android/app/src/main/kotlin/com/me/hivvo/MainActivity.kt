@@ -1,6 +1,11 @@
 package com.me.hivvo
 
+import android.app.PictureInPictureParams
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -28,6 +33,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIntent(intent)
         setContent {
             val settings by controller.settings.collectAsState()
             HivvoTheme(settings) {
@@ -50,5 +56,44 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        val code = when (data.scheme) {
+            "hivvo" -> data.pathSegments.firstOrNull()
+            else -> if (data.pathSegments.firstOrNull() == "join") data.pathSegments.getOrNull(1) else null
+        }
+        if (code != null) controller.handleInvite(code)
+        // Consume it so rotation or re-creation does not join twice.
+        intent.data = null
+    }
+
+    /** Leaving the app while a video is on screen keeps it playing in a small window. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (controller.screen.value is Screen.Player) enterPip()
+    }
+
+    fun enterPip() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            enterPictureInPictureMode(
+                PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build(),
+            )
+        } catch (e: Exception) {
+            // PiP not allowed on this device or by the user: ignore.
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        controller.setInPip(isInPictureInPictureMode)
     }
 }

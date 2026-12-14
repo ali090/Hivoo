@@ -138,6 +138,16 @@ class HivvoApi(
         send(HttpMethod.Patch, "/api/servers/$serverId/members/$userId", body)
     }
 
+    suspend fun kickMember(serverId: String, userId: String) {
+        send(HttpMethod.Delete, "/api/servers/$serverId/members/$userId")
+    }
+
+    suspend fun gifs(query: String, offset: Int): GifsResponse =
+        decode(
+            GifsResponse.serializer(),
+            send(HttpMethod.Get, "/api/gifs?q=${query.encodeURLParameter()}&offset=$offset"),
+        )
+
     suspend fun preview(url: String): LinkPreview? =
         decode(PreviewResponse.serializer(), send(HttpMethod.Get, "/api/preview?url=${url.encodeURLParameter()}")).preview
 }

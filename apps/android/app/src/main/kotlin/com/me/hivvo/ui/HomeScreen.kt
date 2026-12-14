@@ -70,6 +70,7 @@ fun HomeScreen(controller: AppController) {
     val clipboard = LocalClipboardManager.current
 
     var showCreateServer by remember { mutableStateOf(false) }
+    var showQr by remember { mutableStateOf(false) }
     var showJoin by remember { mutableStateOf(false) }
     var showCreateChannel by remember { mutableStateOf(false) }
 
@@ -168,9 +169,11 @@ fun HomeScreen(controller: AppController) {
                         )
                         else -> {
                             if (selected != null) {
-                                InviteStrip(selected.inviteCode) {
-                                    clipboard.setText(AnnotatedString(selected.inviteCode))
-                                }
+                                InviteStrip(
+                                    selected.inviteCode,
+                                    onCopy = { clipboard.setText(AnnotatedString(selected.inviteCode)) },
+                                    onQr = { showQr = true },
+                                )
                             }
                             if (loading && channels.isEmpty()) {
                                 CenterBox { CircularProgressIndicator(color = c.accent) }
@@ -204,6 +207,14 @@ fun HomeScreen(controller: AppController) {
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
             }
         }
+    }
+
+    val qrServer = selected
+    if (showQr && qrServer != null) {
+        QrDialog(
+            link = controller.inviteLink(qrServer.inviteCode),
+            onDismiss = { showQr = false },
+        )
     }
 
     if (showCreateServer) {
@@ -288,7 +299,7 @@ private fun ChannelRow(channel: ChannelInfo, onClick: () -> Unit) {
 }
 
 @Composable
-private fun InviteStrip(code: String, onCopy: () -> Unit) {
+private fun InviteStrip(code: String, onCopy: () -> Unit, onQr: () -> Unit) {
     val s = LocalStrings.current
     val c = LocalHivvo.current
     Glass(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -298,12 +309,20 @@ private fun InviteStrip(code: String, onCopy: () -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text("${s.yourInviteCode}: $code", color = c.muted)
-            Text(
-                s.copy,
-                color = c.accent,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable(onClick = onCopy).padding(6.dp),
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "QR",
+                    color = c.accent,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable(onClick = onQr).padding(6.dp),
+                )
+                Text(
+                    s.copy,
+                    color = c.accent,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable(onClick = onCopy).padding(6.dp),
+                )
+            }
         }
     }
 }

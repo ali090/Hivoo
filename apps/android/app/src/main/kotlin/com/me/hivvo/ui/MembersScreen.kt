@@ -16,12 +16,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +47,7 @@ fun MembersScreen(controller: AppController) {
     val selectedId by controller.selectedServerId.collectAsState()
     val myRole = servers.firstOrNull { it.id == selectedId }?.role
     val me = controller.me
+    var kickTarget by remember { mutableStateOf<Member?>(null) }
 
     fun roleLabel(role: String) = when (role) {
         Role.OWNER -> s.roleOwner
@@ -67,12 +73,36 @@ fun MembersScreen(controller: AppController) {
                         isMe = member.userId == me?.userId,
                         roleText = roleLabel(member.role),
                         canManage = myRole == Role.OWNER && member.role != Role.OWNER,
+                        canKick = member.userId != me?.userId && (
+                            (myRole == Role.OWNER && member.role != Role.OWNER) ||
+                                (myRole == Role.MODERATOR && member.role == Role.MEMBER)
+                            ),
+                        onKick = { kickTarget = member },
                         onPromote = { controller.setRole(member.userId, Role.MODERATOR) },
                         onDemote = { controller.setRole(member.userId, Role.MEMBER) },
                     )
                 }
             }
         }
+    }
+
+    val target = kickTarget
+    if (target != null) {
+        AlertDialog(
+            onDismissRequest = { kickTarget = null },
+            containerColor = if (c.dark) c.bg else androidx.compose.ui.graphics.Color.White,
+            title = { Text(s.kick, color = c.text) },
+            text = { Text(String.format(s.kickConfirm, target.username), color = c.muted) },
+            confirmButton = {
+                TextButton(onClick = {
+                    controller.kickMember(target.userId)
+                    kickTarget = null
+                }) { Text(s.kick, color = c.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { kickTarget = null }) { Text(s.cancel, color = c.muted) }
+            },
+        )
     }
 }
 
@@ -82,6 +112,8 @@ private fun MemberRow(
     isMe: Boolean,
     roleText: String,
     canManage: Boolean,
+    canKick: Boolean,
+    onKick: () -> Unit,
     onPromote: () -> Unit,
     onDemote: () -> Unit,
 ) {
@@ -102,6 +134,19 @@ private fun MemberRow(
                     maxLines = 1,
                 )
                 Text(roleText, color = if (member.role == Role.MEMBER) c.muted else c.accent, fontSize = 12.sp)
+            }
+            if (canKick) {
+                Text(
+                    s.kick,
+                    color = c.danger,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(c.glassStrong)
+                        .clickable(onClick = onKick)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
             }
             if (canManage) {
                 val promote = member.role == Role.MEMBER

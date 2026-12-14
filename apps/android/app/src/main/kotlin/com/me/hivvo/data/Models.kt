@@ -87,6 +87,22 @@ data class LinkPreview(
 data class PreviewResponse(val preview: LinkPreview? = null)
 
 @Serializable
+data class GifResult(
+    val id: String,
+    val title: String = "",
+    val url: String,
+    val still: String,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+@Serializable
+data class GifsResponse(val gifs: List<GifResult> = emptyList(), val next: Int? = null)
+
+/** Mirrors GIF_URL_PATTERN in packages/shared: a message that is only a Giphy media URL. */
+val GIF_URL_REGEX = Regex("^https://media\\d*\\.giphy\\.com/\\S+\\.(gif|webp)(\\?\\S*)?$", RegexOption.IGNORE_CASE)
+
+@Serializable
 data class ErrorBody(val error: String? = null)
 
 /** Thrown for every failed API call. [code] is the server's error code, or "network". */

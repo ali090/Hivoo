@@ -59,6 +59,7 @@ import androidx.compose.ui.window.Dialog
 import com.me.hivvo.AppController
 import com.me.hivvo.data.ChannelInfo
 import com.me.hivvo.data.ChatMessage
+import com.me.hivvo.data.GIF_URL_REGEX
 import com.me.hivvo.data.Limits
 import com.me.hivvo.data.REACTION_EMOJIS
 import com.me.hivvo.data.SocketStatus
@@ -96,6 +97,7 @@ fun ChatScreen(controller: AppController, channel: ChannelInfo) {
     var text by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
     var actionTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    var showGifs by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
 
@@ -223,11 +225,30 @@ fun ChatScreen(controller: AppController, channel: ChannelInfo) {
                 }
             }
 
+            if (showGifs) {
+                GifPicker(controller) { url ->
+                    active?.sendMessage(url)
+                    showGifs = false
+                }
+            }
+
             // Composer
             Row(
                 Modifier.fillMaxWidth().background(c.glass).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
+                Text(
+                    s.gifLabel,
+                    color = if (showGifs) c.onAccent else c.accent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .padding(end = 6.dp, bottom = 12.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (showGifs) c.accent else c.glassStrong)
+                        .clickable { showGifs = !showGifs }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
                 OutlinedTextField(
                     value = text,
                     onValueChange = { if (it.length <= Limits.MESSAGE_LENGTH) text = it },
@@ -368,11 +389,15 @@ private fun MessageBubble(
             if (!mine) {
                 Text(message.username, color = c.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
-            Text(
-                text = styledContent(message.content, if (mine) c.onAccent else c.accent, mine),
-                color = textColor,
-            )
-            LinkPreviewCard(controller, message.content)
+            if (GIF_URL_REGEX.matches(message.content)) {
+                GifImage(controller, message.content)
+            } else {
+                Text(
+                    text = styledContent(message.content, if (mine) c.onAccent else c.accent, mine),
+                    color = textColor,
+                )
+                LinkPreviewCard(controller, message.content)
+            }
             Row(
                 Modifier.padding(top = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

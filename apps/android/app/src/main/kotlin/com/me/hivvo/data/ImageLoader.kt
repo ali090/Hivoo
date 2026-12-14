@@ -45,6 +45,28 @@ class ImageLoader(private val client: HttpClient) {
         }
     }
 
+    private val bytesCache = LruCache<String, ByteArray>(6)
+
+    /** Raw bytes (for animated GIFs); small in-memory cache, capped at 8 MB per file. */
+    suspend fun loadBytes(url: String): ByteArray? {
+        bytesCache.get(url)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            try {
+                val response = client.get(url)
+                if (!response.status.isSuccess()) return@withContext null
+                if ((response.contentLength() ?: 0L) > 8_000_000L) return@withContext null
+                val bytes = response.body<ByteArray>()
+                if (bytes.size > 8_000_000) return@withContext null
+                bytesCache.put(url, bytes)
+                bytes
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+
     private companion object {
         const val MAX_BYTES = 6_000_000L
     }

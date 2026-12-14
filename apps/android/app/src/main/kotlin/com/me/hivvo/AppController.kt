@@ -5,6 +5,7 @@ import com.me.hivvo.data.ChannelInfo
 import com.me.hivvo.data.ChatSession
 import androidx.compose.ui.graphics.ImageBitmap
 import com.me.hivvo.data.BlocklistUpdater
+import com.me.hivvo.data.GifsResponse
 import com.me.hivvo.data.HivvoApi
 import com.me.hivvo.data.ImageLoader
 import com.me.hivvo.data.LinkPreview
@@ -70,6 +71,13 @@ class AppController(
     private val _members = MutableStateFlow<List<Member>>(emptyList())
     val members: StateFlow<List<Member>> = _members
 
+    private val _pip = MutableStateFlow(false)
+    /** True while the activity is shown in picture-in-picture (overlay buttons are hidden). */
+    val inPip: StateFlow<Boolean> = _pip
+    fun setInPip(value: Boolean) { _pip.value = value }
+
+    private var pendingInvite: String? = null
+
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
 
@@ -100,6 +108,7 @@ class AppController(
                 sessionHolder.token = saved.token
                 _auth.value = AuthState.LoggedIn(saved)
                 refreshServers()
+                consumePendingInvite()
             }
         }
     }
@@ -134,6 +143,7 @@ class AppController(
         _auth.value = AuthState.LoggedIn(session)
         _screen.value = Screen.Home
         refreshServers()
+        consumePendingInvite()
     }
 
     fun logout() {
@@ -248,6 +258,27 @@ class AppController(
         }
     }
 
+    // ---- invite links ----
+
+    /** Link that opens the app (or the site) and joins [code]. */
+    fun inviteLink(code: String): String = "${api.baseUrl}/join/$code"
+
+    /** Called with the code from a `/join/CODE` or `hivvo://join/CODE` link. */
+    fun handleInvite(code: String) {
+        val clean = code.trim().lowercase()
+        if (!Regex("^[0-9a-f]{8}$").matches(clean)) return
+        pendingInvite = clean
+        if (_auth.value is AuthState.LoggedIn) consumePendingInvite()
+    }
+
+    private fun consumePendingInvite() {
+        val code = pendingInvite ?: return
+        pendingInvite = null
+        closeChat()
+        _screen.value = Screen.Home
+        joinServer(code) { error -> if (error != null) _errors.tryEmit(error) }
+    }
+
     // ---- members ----
 
     fun loadMembers() {
@@ -256,6 +287,18 @@ class AppController(
             try {
                 val list = api.members(serverId)
                 if (_selectedServerId.value == serverId) _members.value = list
+            } catch (e: ApiException) {
+                handleFailure(e)
+            }
+        }
+    }
+
+    fun kickMember(userId: String) {
+        val serverId = _selectedServerId.value ?: return
+        scope.launch {
+            try {
+                api.kickMember(serverId, userId)
+                _members.value = _members.value.filterNot { it.userId == userId }
             } catch (e: ApiException) {
                 handleFailure(e)
             }
@@ -279,11 +322,19 @@ class AppController(
     fun openChannel(channel: ChannelInfo) {
         val token = sessionHolder.token ?: return
         closeChat()
-        val session = ChatSession(api.client, api.baseUrl, token, channel.id, scope)
+        val session = ChatSession(api.client, api.baseUrl, token, channel.id, scope) { onKicked() }
         session.start()
         _chat.value = session
         _screen.value = Screen.Chat(channel)
         loadMembers()
+    }
+
+    /** The server removed us from the community: leave the chat and refresh the list. */
+    private fun onKicked() {
+        closeChat()
+        _screen.value = Screen.Home
+        _errors.tryEmit("kicked")
+        refreshServers()
     }
 
     private fun closeChat() {
@@ -336,6 +387,12 @@ class AppController(
     }
 
     suspend fun loadImage(url: String): ImageBitmap? = images.load(url)
+
+    suspend fun loadBytes(url: String): ByteArray? = images.loadBytes(url)
+
+    // ---- GIFs ----
+
+    suspend fun gifs(query: String, offset: Int): GifsResponse = api.gifs(query, offset)
 
     // ---- settings ----
 
