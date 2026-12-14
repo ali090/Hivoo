@@ -77,7 +77,7 @@ class NativeVideoView(private val context: Context, url: String) : PlatformView 
     private var holding = false
     private var pip = false
 
-    private val speeds = floatArrayOf(1f, 1.5f, 2f, 0.5f)
+    private val speeds = listOf(1f, 1.5f, 2f, 0.5f)
 
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val activity: Activity? = context as? Activity
