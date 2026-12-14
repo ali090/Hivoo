@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -52,10 +53,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (Native.supported) {
       // Direct video files use the native VideoView (no ads); pages use the ad-block WebView.
-      return AndroidView(
+      return _HybridView(
         viewType: _c.playerIsFile ? 'hivvo/video' : 'hivvo/webview',
-        creationParams: <String, dynamic>{'url': url, 'blockAds': _c.settings.blockAds},
-        creationParamsCodec: const StandardMessageCodec(),
+        params: <String, dynamic>{'url': url, 'blockAds': _c.settings.blockAds},
       );
     }
     return Center(
@@ -116,6 +116,40 @@ class _RoundButton extends StatelessWidget {
         decoration: BoxDecoration(color: Colors.black.withOpacity(0.55), shape: BoxShape.circle),
         child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 18)),
       ),
+    );
+  }
+}
+
+/// Android view in Hybrid Composition mode. The default (texture) mode cannot show video
+/// surfaces: WebViews play sound over a black picture and VideoView renders in the wrong place.
+class _HybridView extends StatelessWidget {
+  const _HybridView({required this.viewType, required this.params});
+  final String viewType;
+  final Map<String, dynamic> params;
+
+  @override
+  Widget build(BuildContext context) {
+    return PlatformViewLink(
+      viewType: viewType,
+      surfaceFactory: (context, controller) => AndroidViewSurface(
+        controller: controller as AndroidViewController,
+        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+          Factory<OneSequenceGestureRecognizer>(() => EagerGestureRecognizer()),
+        },
+        hitTestBehavior: PlatformViewHitTestBehavior.opaque,
+      ),
+      onCreatePlatformView: (PlatformViewCreationParams p) {
+        return PlatformViewsService.initExpensiveAndroidView(
+          id: p.id,
+          viewType: viewType,
+          layoutDirection: TextDirection.ltr,
+          creationParams: params,
+          creationParamsCodec: const StandardMessageCodec(),
+          onFocus: () => p.onFocusChanged(true),
+        )
+          ..addOnPlatformViewCreatedListener(p.onPlatformViewCreated)
+          ..create();
+      },
     );
   }
 }
