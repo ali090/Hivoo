@@ -26,6 +26,16 @@ export interface Member {
   role: Role;
 }
 
+/** The message another message is replying to (snapshot shown above the reply). */
+export interface ReplyRef {
+  id: string;
+  userId: string;
+  username: string;
+  content: string;
+  /** True when the original message has been deleted. */
+  deleted: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   userId: string;
@@ -36,13 +46,16 @@ export interface ChatMessage {
   editedAt: number | null;
   /** Usernames mentioned with @name inside the message. */
   mentions: string[];
+  /** Set when this message is a reply to another one. */
+  replyTo?: ReplyRef | null;
   /** emoji -> ids of the users who reacted with it */
   reactions: Record<string, string[]>;
 }
 
 /** Events the client sends over the channel WebSocket. */
 export type ClientEvent =
-  | { type: "send"; content: string; imageUrl?: string | null }
+  | { type: "send"; content: string; imageUrl?: string | null; replyTo?: string | null }
+  | { type: "typing" }
   | { type: "edit"; id: string; content: string }
   | { type: "delete"; id: string }
   | { type: "react"; id: string; emoji: string };
@@ -55,6 +68,7 @@ export type ServerEvent =
   | { type: "deleted"; id: string }
   | { type: "reactions"; id: string; reactions: Record<string, string[]> }
   | { type: "presence"; online: number }
+  | { type: "typing"; userId: string; username: string }
   | { type: "error"; error: string };
 
 /** Result of GET /api/preview?url=... (link preview for a URL found in a message). */

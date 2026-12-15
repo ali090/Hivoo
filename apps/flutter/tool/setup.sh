@@ -24,6 +24,9 @@ kt=android/app/src/main/kotlin/com/me/hivvo
 mkdir -p "$kt"
 cp native/android/*.kt "$kt"/
 cp native/android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+# App icon, splash screen and launch theme.
+rm -f android/app/src/main/res/drawable-v21/launch_background.xml
+cp -r native/android/res/. android/app/src/main/res/
 
 # Extra Android libraries for the Kotlin layer: androidx.webkit (ad-block scripts at page start)
 # and Media3 ExoPlayer (the video player).

@@ -83,8 +83,12 @@ class HivvoApi {
     return ServerInfo.fromJson(_map(m['server']));
   }
 
-  Future<List<ChannelInfo>> channels(String serverId) async {
-    final m = _map(await _send('GET', '/api/servers/$serverId/channels'));
+  /// [reads] maps channel id -> last-read timestamp so the server can count unread messages.
+  Future<List<ChannelInfo>> channels(String serverId, {Map<String, int> reads = const {}}) async {
+    final q = reads.isEmpty
+        ? ''
+        : '?reads=${Uri.encodeQueryComponent(reads.entries.map((e) => '${e.key}:${e.value}').join(','))}';
+    final m = _map(await _send('GET', '/api/servers/$serverId/channels$q'));
     return _list(m['channels']).map((e) => ChannelInfo.fromJson(e as Map<String, dynamic>)).toList();
   }
 

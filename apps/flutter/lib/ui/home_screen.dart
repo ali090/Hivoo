@@ -7,6 +7,15 @@ import 'qr_dialog.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
+String _when(BuildContext context, int ts) {
+  final d = DateTime.fromMillisecondsSinceEpoch(ts);
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  if (!d.isBefore(today)) return TimeOfDay.fromDateTime(d).format(context);
+  if (!d.isBefore(today.subtract(const Duration(days: 1)))) return context.s.t('yesterday');
+  return '${d.day}/${d.month}';
+}
+
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, required this.controller});
   final AppController controller;
@@ -139,6 +148,7 @@ class HomeScreen extends StatelessWidget {
                       final sv = servers[i];
                       final active = sv.id == controller.selectedServerId;
                       return ChoiceChip(
+                        avatar: HexAvatar(sv.name, size: 22),
                         label: Text(sv.name),
                         selected: active,
                         selectedColor: c.accent,
@@ -187,7 +197,7 @@ class HomeScreen extends StatelessWidget {
     final c = context.c;
     final s = context.s;
     if (selected == null) {
-      if (controller.loading) return Center(child: CircularProgressIndicator(color: c.accent));
+      if (controller.loading) return const ChannelListSkeleton();
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -217,9 +227,7 @@ class HomeScreen extends StatelessWidget {
         ),
       );
     }
-    if (controller.loading && channels.isEmpty) {
-      return Center(child: CircularProgressIndicator(color: c.accent));
-    }
+    if (controller.loading && channels.isEmpty) return const ChannelListSkeleton();
     if (channels.isEmpty) {
       return Center(child: Text(s.t('noChannels'), style: TextStyle(color: c.muted)));
     }
@@ -229,14 +237,62 @@ class HomeScreen extends StatelessWidget {
       separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (context, i) {
         final ch = channels[i];
+        final last = ch.last;
+        final unread = ch.unread;
+        final preview = last == null
+            ? s.t('noChannelMessages')
+            : '${last.username}: ${last.hasImage && last.content.isEmpty ? s.t('photo') : (gifUrlRegex.hasMatch(last.content.trim()) ? s.t('gifWord') : last.content.replaceAll('\n', ' '))}';
         return Glass(
           onTap: () => controller.openChannel(ch),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
             children: [
-              Text('#', style: TextStyle(color: c.accent, fontSize: 20, fontWeight: FontWeight.w800)),
-              const SizedBox(width: 10),
-              Expanded(child: Text(ch.name, style: TextStyle(color: c.text, fontSize: 16, fontWeight: FontWeight.w600))),
+              Container(
+                width: 42,
+                height: 42,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: c.accent.withOpacity(0.16), shape: BoxShape.circle),
+                child: Text('#', style: TextStyle(color: c.accent, fontSize: 20, fontWeight: FontWeight.w800)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(ch.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: c.text, fontSize: 16, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600)),
+                    const SizedBox(height: 2),
+                    Text(preview,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: unread > 0 ? c.text : c.muted, fontSize: 13)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (last != null)
+                    Text(_when(context, last.createdAt),
+                        style: TextStyle(color: unread > 0 ? c.accent : c.muted, fontSize: 11)),
+                  const SizedBox(height: 4),
+                  if (unread > 0)
+                    Container(
+                      constraints: const BoxConstraints(minWidth: 22),
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(50)),
+                      child: Text(unread > 99 ? '99+' : '$unread',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: c.onAccent, fontSize: 12, fontWeight: FontWeight.w800)),
+                    )
+                  else
+                    const SizedBox(height: 20),
+                ],
+              ),
             ],
           ),
         );

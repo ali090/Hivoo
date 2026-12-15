@@ -403,3 +403,137 @@ Widget netImage(String url, {BoxFit fit = BoxFit.cover}) => Image.network(
       webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
       errorBuilder: (_, __, ___) => const SizedBox.shrink(),
     );
+
+
+/// Pulsing grey block shown while content loads (instead of a spinner).
+class Skeleton extends StatefulWidget {
+  const Skeleton({super.key, this.width, this.height = 14, this.radius = 8});
+  final double? width;
+  final double height;
+  final double radius;
+
+  @override
+  State<Skeleton> createState() => _SkeletonState();
+}
+
+class _SkeletonState extends State<Skeleton> with SingleTickerProviderStateMixin {
+  late final AnimationController _a =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _a.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final base = c.dark ? Colors.white : Colors.black;
+    return AnimatedBuilder(
+      animation: _a,
+      builder: (context, _) => Container(
+        width: widget.width,
+        height: widget.height,
+        decoration: BoxDecoration(
+          color: base.withOpacity(0.05 + 0.08 * _a.value),
+          borderRadius: BorderRadius.circular(widget.radius),
+        ),
+      ),
+    );
+  }
+}
+
+/// Placeholder rows that look like the channel list.
+class ChannelListSkeleton extends StatelessWidget {
+  const ChannelListSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListView(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+        children: [
+          for (var i = 0; i < 5; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Glass(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    const Skeleton(width: 40, height: 40, radius: 20),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Skeleton(width: 90.0 + (i % 3) * 30, height: 14),
+                          const SizedBox(height: 8),
+                          const Skeleton(height: 11),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      );
+}
+
+/// Placeholder bubbles while a chat connects.
+class ChatSkeleton extends StatelessWidget {
+  const ChatSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            for (var i = 0; i < 5; i++)
+              Align(
+                alignment: i.isEven ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Skeleton(width: 120.0 + (i * 37) % 130, height: 38, radius: 18),
+                ),
+              ),
+          ],
+        ),
+      );
+}
+
+/// Full-screen image/GIF viewer with pinch-to-zoom. Tap anywhere to close.
+void showImageViewer(BuildContext context, String url) {
+  Navigator.of(context).push(PageRouteBuilder<void>(
+    opaque: false,
+    barrierColor: Colors.black87,
+    transitionDuration: const Duration(milliseconds: 180),
+    pageBuilder: (ctx, a, _) => FadeTransition(
+      opacity: a,
+      child: GestureDetector(
+        onTap: () => Navigator.of(ctx).pop(),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: InteractiveViewer(
+                minScale: 1,
+                maxScale: 5,
+                child: Center(child: netImage(url, fit: BoxFit.contain)),
+              ),
+            ),
+            SafeArea(
+              child: Align(
+                alignment: AlignmentDirectional.topEnd,
+                child: IconButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  icon: const Icon(Icons.close, color: Colors.white, size: 28),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  ));
+}

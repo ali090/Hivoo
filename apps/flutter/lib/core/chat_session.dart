@@ -13,17 +13,33 @@ enum SocketStatus { connecting, open, closed }
 /// Live connection to one channel's Durable Object. Keeps the message list in sync and
 /// reconnects with exponential backoff. Nothing is cached on disk.
 class ChatSession extends ChangeNotifier {
-  ChatSession({required this.channelId, required String token, required this.onKicked})
-      : _token = token;
+  ChatSession({
+    required this.channelId,
+    required String token,
+    required this.userId,
+    required this.username,
+    required this.onKicked,
+  }) : _token = token;
 
   final String channelId;
+  final String userId;
+  final String username;
   final String _token;
   final VoidCallback onKicked;
 
   List<ChatMessage> messages = const [];
   int online = 0;
+
+  /// False until the first history frame arrives (used to show a skeleton instead of "no messages").
+  bool loaded = false;
   SocketStatus status = SocketStatus.connecting;
   String? error;
+
+  /// username -> timer that forgets them after a few seconds without a new typing event.
+  final Map<String, Timer> _typing = {};
+  List<String> get typingUsers => _typing.keys.toList();
+  DateTime _lastTypingSent = DateTime.fromMillisecondsSinceEpoch(0);
+  int _localSeq = 0;
 
   WebSocketChannel? _channel;
   StreamSubscription? _sub;
@@ -97,10 +113,31 @@ class ChatSession extends ChangeNotifier {
           messages = (obj['messages'] as List)
               .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
               .toList();
+          _typing.clear();
+          loaded = true;
           break;
         case 'message':
           final m = ChatMessage.fromJson(obj['message'] as Map<String, dynamic>);
-          if (!messages.any((x) => x.id == m.id)) messages = [...messages, m];
+          if (!messages.any((x) => x.id == m.id)) {
+            // Our own message coming back replaces the "sending" copy shown immediately.
+            final list = [...messages];
+            if (m.userId == userId) {
+              final i = list.indexWhere((x) => x.pending && x.content == m.content);
+              if (i >= 0) list.removeAt(i);
+            }
+            messages = [...list, m];
+          }
+          _typing.remove(m.username)?.cancel();
+          break;
+        case 'typing':
+          final name = (obj['username'] as String?) ?? '';
+          if (name.isNotEmpty && obj['userId'] != userId) {
+            _typing[name]?.cancel();
+            _typing[name] = Timer(const Duration(seconds: 4), () {
+              _typing.remove(name);
+              if (!_disposed) notifyListeners();
+            });
+          }
           break;
         case 'edited':
           final m = ChatMessage.fromJson(obj['message'] as Map<String, dynamic>);
@@ -144,7 +181,34 @@ class ChatSession extends ChangeNotifier {
     return true;
   }
 
-  bool sendMessage(String content) => _send({'type': 'send', 'content': content});
+  bool sendMessage(String content, {String? replyTo}) {
+    final ok = _send({'type': 'send', 'content': content, if (replyTo != null) 'replyTo': replyTo});
+    if (ok) {
+      final ref = replyTo == null ? null : messages.where((x) => x.id == replyTo).firstOrNull;
+      messages = [
+        ...messages,
+        ChatMessage(
+          id: 'local-${_localSeq++}',
+          userId: userId,
+          username: username,
+          content: content,
+          createdAt: DateTime.now().millisecondsSinceEpoch,
+          pending: true,
+          replyTo: ref == null ? null : ReplyRef(ref.id, ref.username, ref.content, false),
+        ),
+      ];
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  /// Tells the others we are typing (at most once every 3 seconds).
+  void typing() {
+    final now = DateTime.now();
+    if (now.difference(_lastTypingSent).inMilliseconds < 3000) return;
+    _lastTypingSent = now;
+    _send({'type': 'typing'});
+  }
   bool edit(String id, String content) => _send({'type': 'edit', 'id': id, 'content': content});
   bool delete(String id) => _send({'type': 'delete', 'id': id});
   bool react(String id, String emoji) => _send({'type': 'react', 'id': id, 'emoji': emoji});
@@ -154,6 +218,9 @@ class ChatSession extends ChangeNotifier {
     _disposed = true;
     _retry?.cancel();
     _errorTimer?.cancel();
+    for (final t in _typing.values) {
+      t.cancel();
+    }
     _sub?.cancel();
     _channel?.sink.close();
     super.dispose();

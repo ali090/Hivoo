@@ -246,14 +246,37 @@ app.post("/api/servers/join", requireAuth, async (c) => {
 
 app.get("/api/servers/:id/channels", requireAuth, async (c) => {
   const serverId = c.req.param("id");
-  if (!(await roleIn(c.env.DB, serverId, c.get("user").id))) return c.json({ error: "forbidden" }, 403);
+  const userId = c.get("user").id;
+  if (!(await roleIn(c.env.DB, serverId, userId))) return c.json({ error: "forbidden" }, 403);
 
   const { results } = await c.env.DB.prepare(
     "SELECT id, server_id AS serverId, name FROM channels WHERE server_id = ? ORDER BY created_at",
   )
     .bind(serverId)
-    .all();
-  return c.json({ channels: results });
+    .all<{ id: string; serverId: string; name: string }>();
+
+  // Optional `reads=<channelId>:<timestamp>,...` gives the last-read time per channel,
+  // so each channel can report its last message and how many are unread.
+  const reads = new Map<string, number>();
+  for (const part of (c.req.query("reads") ?? "").split(",")) {
+    const [id, ts] = part.split(":");
+    const n = Number(ts);
+    if (id && Number.isFinite(n)) reads.set(id, n);
+  }
+
+  const channels = await Promise.all(
+    results.map(async (channel) => {
+      try {
+        const since = reads.get(channel.id) ?? Number.MAX_SAFE_INTEGER;
+        const summary = await c.env.CHANNEL.getByName(channel.id).summary(since, userId);
+        return { ...channel, last: summary.last, unread: summary.unread };
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", message: String(err), channel: channel.id }));
+        return { ...channel, last: null, unread: 0 };
+      }
+    }),
+  );
+  return c.json({ channels });
 });
 
 app.post("/api/servers/:id/channels", requireAuth, async (c) => {

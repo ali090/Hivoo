@@ -43,14 +43,38 @@ class ServerInfo {
       );
 }
 
+class ChannelLast {
+  final String username;
+  final String content;
+  final bool hasImage;
+  final int createdAt;
+  const ChannelLast(this.username, this.content, this.hasImage, this.createdAt);
+
+  factory ChannelLast.fromJson(Map<String, dynamic> j) => ChannelLast(
+        (j['username'] as String?) ?? '',
+        (j['content'] as String?) ?? '',
+        (j['hasImage'] as bool?) ?? false,
+        (j['createdAt'] as num?)?.toInt() ?? 0,
+      );
+}
+
 class ChannelInfo {
   final String id;
   final String serverId;
   final String name;
-  const ChannelInfo(this.id, this.serverId, this.name);
+  final ChannelLast? last;
+  final int unread;
+  const ChannelInfo(this.id, this.serverId, this.name, {this.last, this.unread = 0});
 
-  factory ChannelInfo.fromJson(Map<String, dynamic> j) =>
-      ChannelInfo(j['id'] as String, j['serverId'] as String, j['name'] as String);
+  factory ChannelInfo.fromJson(Map<String, dynamic> j) => ChannelInfo(
+        j['id'] as String,
+        j['serverId'] as String,
+        j['name'] as String,
+        last: j['last'] is Map ? ChannelLast.fromJson((j['last'] as Map).cast<String, dynamic>()) : null,
+        unread: (j['unread'] as num?)?.toInt() ?? 0,
+      );
+
+  ChannelInfo withUnread(int n) => ChannelInfo(id, serverId, name, last: last, unread: n);
 }
 
 class Member {
@@ -65,6 +89,21 @@ class Member {
   Member withRole(String r) => Member(userId, username, r);
 }
 
+class ReplyRef {
+  final String id;
+  final String username;
+  final String content;
+  final bool deleted;
+  const ReplyRef(this.id, this.username, this.content, this.deleted);
+
+  factory ReplyRef.fromJson(Map<String, dynamic> j) => ReplyRef(
+        j['id'].toString(),
+        (j['username'] as String?) ?? '',
+        (j['content'] as String?) ?? '',
+        (j['deleted'] as bool?) ?? false,
+      );
+}
+
 class ChatMessage {
   final String id;
   final String userId;
@@ -74,6 +113,10 @@ class ChatMessage {
   final int? editedAt;
   final List<String> mentions;
   final Map<String, List<String>> reactions;
+  final ReplyRef? replyTo;
+
+  /// True for a message this device just sent that the server has not confirmed yet.
+  final bool pending;
 
   const ChatMessage({
     required this.id,
@@ -84,6 +127,8 @@ class ChatMessage {
     this.editedAt,
     this.mentions = const [],
     this.reactions = const {},
+    this.replyTo,
+    this.pending = false,
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> j) {
@@ -100,6 +145,7 @@ class ChatMessage {
         for (final e in rawReactions.entries)
           e.key.toString(): ((e.value as List?) ?? const []).map((u) => u.toString()).toList(),
       },
+      replyTo: j['replyTo'] is Map ? ReplyRef.fromJson((j['replyTo'] as Map).cast<String, dynamic>()) : null,
     );
   }
 
@@ -112,6 +158,7 @@ class ChatMessage {
         editedAt: editedAt,
         mentions: mentions,
         reactions: r,
+        replyTo: replyTo,
       );
 }
 

@@ -142,6 +142,77 @@ class SettingsScreen extends StatelessWidget {
                     st.chatBackground,
                     (v) => controller.updateSettings(st.copyWith(chatBackground: v)),
                   ),
+                  section(s.t('chatSection')),
+                  Glass(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(s.t('fontSizeLabel'), style: TextStyle(color: c.text, fontWeight: FontWeight.w600)),
+                        Slider(
+                          value: st.fontScale,
+                          min: 0.85,
+                          max: 1.35,
+                          divisions: 10,
+                          activeColor: c.accent,
+                          label: '${(st.fontScale * 100).round()}%',
+                          onChanged: (v) => controller.updateSettings(st.copyWith(fontScale: v)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Glass(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(s.t('bubbleColorLabel'), style: TextStyle(color: c.text, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            GestureDetector(
+                              onTap: () => controller.updateSettings(st.copyWith(bubbleColor: 0)),
+                              child: Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: st.bubbleColor == 0 ? c.text : c.border, width: 3),
+                                ),
+                                child: Icon(Icons.auto_awesome, size: 18, color: c.muted),
+                              ),
+                            ),
+                            for (final color in accentPresets)
+                              GestureDetector(
+                                onTap: () => controller.updateSettings(st.copyWith(bubbleColor: color)),
+                                child: Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    color: Color(color),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: st.bubbleColor == color ? c.text : Colors.transparent,
+                                      width: 3,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  choice(
+                    s.t('bubbleShapeLabel'),
+                    [('round', s.t('shapeRound')), ('soft', s.t('shapeSoft')), ('square', s.t('shapeSquare'))],
+                    st.bubbleShape,
+                    (v) => controller.updateSettings(st.copyWith(bubbleShape: v)),
+                  ),
                   section(s.t('linkPreviewsLabel')),
                   toggle(s.t('blurSensitiveLabel'), s.t('blurSensitiveHint'), st.blurSensitive,
                       (v) => controller.updateSettings(st.copyWith(blurSensitive: v))),

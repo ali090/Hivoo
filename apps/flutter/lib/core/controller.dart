@@ -17,6 +17,7 @@ enum AppScreen { home, chat, members, settings, player }
 class AppController extends ChangeNotifier {
   AppController(this._prefs) {
     settings = _prefs.loadSettings();
+    _reads = _prefs.loadReads();
     api = HivvoApi(() => session?.token);
   }
 
@@ -43,6 +44,10 @@ class AppController extends ChangeNotifier {
   bool inPip = false;
 
   String? _pendingInvite;
+
+  /// channel id -> timestamp of the last message we have seen there.
+  late Map<String, int> _reads;
+  Timer? _poll;
 
   final StreamController<String> _errors = StreamController<String>.broadcast();
   /// Error codes to show as a snackbar.
@@ -84,6 +89,30 @@ class AppController extends ChangeNotifier {
       await _consumePendingInvite();
     }
     Native.refreshBlocklist();
+    // Keep "last message / unread" on the channel list fresh while it is on screen.
+    _poll = Timer.periodic(const Duration(seconds: 12), (_) {
+      if (auth == AuthState.loggedIn && screen == AppScreen.home && selectedServerId != null) {
+        refreshChannels();
+      }
+    });
+  }
+
+  /// Reloads the channel list quietly (no spinner).
+  Future<void> refreshChannels() async {
+    final id = selectedServerId;
+    if (id == null) return;
+    try {
+      await _loadChannels(id);
+      notifyListeners();
+    } on ApiException catch (e) {
+      if (e.status == 401) await _localSignOut();
+    }
+  }
+
+  void _markRead(String channelId, int ts) {
+    if (ts <= (_reads[channelId] ?? -1)) return;
+    _reads[channelId] = ts;
+    _prefs.saveReads(_reads);
   }
 
   // ---- auth ----
@@ -189,7 +218,16 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _loadChannels(String serverId) async {
-    final list = await api.channels(serverId);
+    final list = await api.channels(serverId, reads: _reads);
+    // A channel we have never seen starts as "read" so old history does not show as unread.
+    var changed = false;
+    for (final ch in list) {
+      if (!_reads.containsKey(ch.id)) {
+        _reads[ch.id] = ch.last?.createdAt ?? 0;
+        changed = true;
+      }
+    }
+    if (changed) _prefs.saveReads(_reads);
     if (selectedServerId == serverId) channels = list;
   }
 
@@ -311,8 +349,17 @@ class AppController extends ChangeNotifier {
     final token = session?.token;
     if (token == null) return;
     _closeChat();
-    final s = ChatSession(channelId: channel.id, token: token, onKicked: _onKicked);
+    final me = session!;
+    final s = ChatSession(
+      channelId: channel.id,
+      token: token,
+      userId: me.userId,
+      username: me.username,
+      onKicked: _onKicked,
+    );
     s.start();
+    _markRead(channel.id, channel.last?.createdAt ?? 0);
+    channels = [for (final ch in channels) ch.id == channel.id ? ch.withUnread(0) : ch];
     chat = s;
     openChannelInfo = channel;
     screen = AppScreen.chat;
@@ -330,9 +377,18 @@ class AppController extends ChangeNotifier {
   }
 
   void _closeChat() {
-    chat?.dispose();
+    final current = chat;
+    if (current != null) {
+      // Everything shown while the chat was open counts as read.
+      final real = current.messages.where((m) => !m.pending);
+      if (real.isNotEmpty) _markRead(current.channelId, real.last.createdAt);
+    }
+    current?.dispose();
     chat = null;
   }
+
+  /// Called by the chat screen as messages arrive, so leaving the chat marks them read.
+  void markChannelRead(String channelId, int ts) => _markRead(channelId, ts);
 
   void openMembers() {
     loadMembers();
@@ -371,6 +427,7 @@ class AppController extends ChangeNotifier {
       case AppScreen.settings:
         _closeChat();
         screen = AppScreen.home;
+        refreshChannels();
         break;
       case AppScreen.home:
         return false;
@@ -407,6 +464,7 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _poll?.cancel();
     _closeChat();
     _errors.close();
     super.dispose();

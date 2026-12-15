@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'kv_native.dart' if (dart.library.js_interop) 'kv_web.dart';
 import 'models.dart';
 
@@ -8,6 +10,9 @@ class Settings {
   final String chatBackground; // glow | plain | hive | aurora | sunset | forest
   final bool blurSensitive;
   final bool blockAds;
+  final double fontScale; // 0.85 .. 1.35
+  final int bubbleColor; // ARGB, 0 = follow the accent color
+  final String bubbleShape; // round | soft | square
 
   const Settings({
     this.theme = 'system',
@@ -16,6 +21,9 @@ class Settings {
     this.chatBackground = 'glow',
     this.blurSensitive = true,
     this.blockAds = true,
+    this.fontScale = 1.0,
+    this.bubbleColor = 0,
+    this.bubbleShape = 'round',
   });
 
   Settings copyWith({
@@ -25,6 +33,9 @@ class Settings {
     String? chatBackground,
     bool? blurSensitive,
     bool? blockAds,
+    double? fontScale,
+    int? bubbleColor,
+    String? bubbleShape,
   }) =>
       Settings(
         theme: theme ?? this.theme,
@@ -33,7 +44,29 @@ class Settings {
         chatBackground: chatBackground ?? this.chatBackground,
         blurSensitive: blurSensitive ?? this.blurSensitive,
         blockAds: blockAds ?? this.blockAds,
+        fontScale: fontScale ?? this.fontScale,
+        bubbleColor: bubbleColor ?? this.bubbleColor,
+        bubbleShape: bubbleShape ?? this.bubbleShape,
       );
+
+  double get bubbleRadius => bubbleShape == 'square' ? 6 : (bubbleShape == 'soft' ? 12 : 20);
+
+  @override
+  bool operator ==(Object other) =>
+      other is Settings &&
+      other.theme == theme &&
+      other.language == language &&
+      other.accent == accent &&
+      other.chatBackground == chatBackground &&
+      other.blurSensitive == blurSensitive &&
+      other.blockAds == blockAds &&
+      other.fontScale == fontScale &&
+      other.bubbleColor == bubbleColor &&
+      other.bubbleShape == bubbleShape;
+
+  @override
+  int get hashCode => Object.hash(theme, language, accent, chatBackground, blurSensitive, blockAds,
+      fontScale, bubbleColor, bubbleShape);
 }
 
 /// Token + settings only; no messages are cached on disk. Values live in a small string map that is
@@ -60,6 +93,9 @@ class Prefs {
         chatBackground: _m['chatBackground'] ?? 'glow',
         blurSensitive: _m['blurSensitive'] != 'false',
         blockAds: _m['blockAds'] != 'false',
+        fontScale: (double.tryParse(_m['fontScale'] ?? '') ?? 1.0).clamp(0.85, 1.35).toDouble(),
+        bubbleColor: int.tryParse(_m['bubbleColor'] ?? '') ?? 0,
+        bubbleShape: _m['bubbleShape'] ?? 'round',
       );
 
   Future<void> saveSettings(Settings s) async {
@@ -69,7 +105,24 @@ class Prefs {
     _put('chatBackground', s.chatBackground);
     _put('blurSensitive', s.blurSensitive.toString());
     _put('blockAds', s.blockAds.toString());
+    _put('fontScale', s.fontScale.toString());
+    _put('bubbleColor', s.bubbleColor.toString());
+    _put('bubbleShape', s.bubbleShape);
   }
+
+  /// Last-read timestamp per channel ("channelId" -> epoch ms), kept as a small JSON map.
+  Map<String, int> loadReads() {
+    final raw = _m['reads'];
+    if (raw == null) return {};
+    try {
+      final obj = jsonDecode(raw) as Map<String, dynamic>;
+      return {for (final e in obj.entries) e.key: (e.value as num).toInt()};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  void saveReads(Map<String, int> reads) => _put('reads', jsonEncode(reads));
 
   Session? loadSession() {
     final token = _m['token'];

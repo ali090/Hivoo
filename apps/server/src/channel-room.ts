@@ -6,6 +6,7 @@ import {
   extractMentions,
   type ChatMessage,
   type ClientEvent,
+  type ReplyRef,
   type Role,
   type ServerEvent,
 } from "@hivvo/shared";
@@ -24,6 +25,7 @@ interface MessageRow extends Record<string, SqlStorageValue> {
   image_url: string | null;
   created_at: number;
   edited_at: number | null;
+  reply_to: string | null;
 }
 
 interface ReactionRow extends Record<string, SqlStorageValue> {
@@ -59,6 +61,10 @@ export class ChannelRoom extends DurableObject<Env> {
         user_id    TEXT NOT NULL,
         PRIMARY KEY (message_id, emoji, user_id)
       )`);
+      const cols = sql.exec<{ name: string }>("PRAGMA table_info(messages)").toArray();
+      if (!cols.some((col) => col.name === "reply_to")) {
+        sql.exec("ALTER TABLE messages ADD COLUMN reply_to TEXT");
+      }
     });
   }
 
@@ -105,7 +111,9 @@ export class ChannelRoom extends DurableObject<Env> {
 
     switch (event.type) {
       case "send":
-        return this.handleSend(ws, who, event.content, event.imageUrl ?? null);
+        return this.handleSend(ws, who, event.content, event.imageUrl ?? null, event.replyTo ?? null);
+      case "typing":
+        return this.handleTyping(ws, who);
       case "edit":
         return this.handleEdit(ws, who, event.id, event.content);
       case "delete":
@@ -142,7 +150,51 @@ export class ChannelRoom extends DurableObject<Env> {
 
   // ---- handlers ---------------------------------------------------------
 
-  private handleSend(ws: WebSocket, who: Attachment, rawContent: unknown, rawImage: unknown) {
+  /** Called by the Worker for the channel list: last message and unread count. */
+  async summary(sinceTs: number, selfUserId: string) {
+    const sql = this.ctx.storage.sql;
+    const last = sql
+      .exec<MessageRow>("SELECT * FROM messages ORDER BY created_at DESC, rowid DESC LIMIT 1")
+      .toArray()[0];
+    const unread = sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM messages WHERE created_at > ? AND user_id != ?",
+        sinceTs,
+        selfUserId,
+      )
+      .one().n;
+    return {
+      last: last
+        ? {
+            username: last.username,
+            content: last.content.slice(0, 300),
+            hasImage: !!last.image_url,
+            createdAt: last.created_at,
+          }
+        : null,
+      unread,
+    };
+  }
+
+  private handleTyping(ws: WebSocket, who: Attachment) {
+    const payload = JSON.stringify({ type: "typing", userId: who.userId, username: who.username });
+    for (const other of this.ctx.getWebSockets()) {
+      if (other === ws) continue;
+      try {
+        other.send(payload);
+      } catch {
+        // Ignore sockets that are mid-close.
+      }
+    }
+  }
+
+  private handleSend(
+    ws: WebSocket,
+    who: Attachment,
+    rawContent: unknown,
+    rawImage: unknown,
+    rawReply: unknown = null,
+  ) {
     const content = typeof rawContent === "string" ? rawContent.trim() : "";
     const imageUrl = typeof rawImage === "string" && rawImage ? rawImage : null;
 
@@ -156,16 +208,20 @@ export class ChannelRoom extends DurableObject<Env> {
       return this.send(ws, { type: "error", error: "empty_message" });
     }
 
+    const replyTo =
+      typeof rawReply === "string" && rawReply && this.rowFor(rawReply) ? rawReply : null;
+
     const id = crypto.randomUUID();
     this.ctx.storage.sql.exec(
-      `INSERT INTO messages (id, user_id, username, content, image_url, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, user_id, username, content, image_url, created_at, reply_to)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       id,
       who.userId,
       who.username,
       content,
       imageUrl,
       Date.now(),
+      replyTo,
     );
 
     const message = this.getMessage(id);
@@ -269,7 +325,7 @@ export class ChannelRoom extends DurableObject<Env> {
 
   private getMessage(id: string): ChatMessage | null {
     const row = this.rowFor(id);
-    return row ? toMessage(row, this.reactionsFor(id)) : null;
+    return row ? this.toMessage(row, this.reactionsFor(id)) : null;
   }
 
   private loadMessages(limit: number): ChatMessage[] {
@@ -293,7 +349,36 @@ export class ChannelRoom extends DurableObject<Env> {
       .toArray();
     const grouped = groupReactions(reactionRows);
 
-    return rows.map((row) => toMessage(row, grouped.get(row.id) ?? {}));
+    return rows.map((row) => this.toMessage(row, grouped.get(row.id) ?? {}));
+  }
+
+
+  private replyRef(id: string | null): ReplyRef | null {
+    if (!id) return null;
+    const row = this.rowFor(id);
+    if (!row) return { id, userId: "", username: "", content: "", deleted: true };
+    return {
+      id,
+      userId: row.user_id,
+      username: row.username,
+      content: row.content.slice(0, 140),
+      deleted: false,
+    };
+  }
+
+  private toMessage(row: MessageRow, reactions: Record<string, string[]>): ChatMessage {
+    return {
+      id: row.id,
+      userId: row.user_id,
+      username: row.username,
+      content: row.content,
+      imageUrl: row.image_url,
+      createdAt: row.created_at,
+      editedAt: row.edited_at,
+      mentions: extractMentions(row.content),
+      replyTo: this.replyRef(row.reply_to),
+      reactions,
+    };
   }
 
   // ---- socket helpers ---------------------------------------------------
@@ -331,18 +416,4 @@ function groupReactions(rows: ReactionRow[]): Map<string, Record<string, string[
     out.set(row.message_id, perMessage);
   }
   return out;
-}
-
-function toMessage(row: MessageRow, reactions: Record<string, string[]>): ChatMessage {
-  return {
-    id: row.id,
-    userId: row.user_id,
-    username: row.username,
-    content: row.content,
-    imageUrl: row.image_url,
-    createdAt: row.created_at,
-    editedAt: row.edited_at,
-    mentions: extractMentions(row.content),
-    reactions,
-  };
 }

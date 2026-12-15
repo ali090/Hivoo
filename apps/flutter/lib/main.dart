@@ -85,6 +85,7 @@ class _HivvoAppState extends State<HivvoApp> {
         error: colors.danger,
       ),
       scaffoldBackgroundColor: colors.bg,
+      fontFamily: 'IBMPlexSansArabic',
     );
   }
 
@@ -109,13 +110,18 @@ class _HivvoAppState extends State<HivvoApp> {
           darkTheme: _theme(Brightness.dark, accent),
           builder: (context, child) {
             final dark = Theme.of(context).brightness == Brightness.dark;
+            final mq = MediaQuery.of(context);
+            final system = mq.textScaler.scale(100) / 100;
             return HivvoScope(
               colors: HivvoColors.build(dark, accent),
               strings: arabic ? stringsAr : stringsEn,
               settings: st,
-              child: Directionality(
-                textDirection: arabic ? TextDirection.rtl : TextDirection.ltr,
-                child: child ?? const SizedBox.shrink(),
+              child: MediaQuery(
+                data: mq.copyWith(textScaler: TextScaler.linear(system * st.fontScale)),
+                child: Directionality(
+                  textDirection: arabic ? TextDirection.rtl : TextDirection.ltr,
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             );
           },
@@ -137,7 +143,17 @@ class _Root extends StatelessWidget {
     switch (controller.auth) {
       case AuthState.loading:
         body = AppBackdrop(
-          child: Center(child: CircularProgressIndicator(color: c.accent)),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const HexAvatar('H', size: 96),
+                const SizedBox(height: 14),
+                Text('Hivvo',
+                    style: TextStyle(color: c.text, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: 1)),
+              ],
+            ),
+          ),
         );
         break;
       case AuthState.loggedOut:
@@ -166,13 +182,28 @@ class _Root extends StatelessWidget {
         }
         break;
     }
+    final key = 'root';
     final atRoot = controller.auth != AuthState.loggedIn || controller.screen == AppScreen.home;
     return PopScope(
       canPop: atRoot,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) controller.back();
       },
-      child: Scaffold(backgroundColor: Colors.transparent, body: body),
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(begin: const Offset(0.04, 0), end: Offset.zero).animate(animation),
+              child: child,
+            ),
+          ),
+          child: KeyedSubtree(key: ValueKey('$key-${controller.screen}-${controller.auth}'), child: body),
+        ),
+      ),
     );
   }
 }
