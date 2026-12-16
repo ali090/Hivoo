@@ -58,7 +58,7 @@ class _AuthScreenState extends State<AuthScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const HexAvatar('H', size: 96),
+                  const RoundAvatar('H', size: 96, brand: true),
                   const SizedBox(height: 12),
                   Text('Hivvo', style: TextStyle(color: c.text, fontSize: 32, fontWeight: FontWeight.w800)),
                   Text(s.t('tagline'), style: TextStyle(color: c.muted)),

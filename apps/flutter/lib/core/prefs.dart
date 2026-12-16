@@ -14,6 +14,8 @@ class Settings {
   final int bubbleColor; // ARGB, 0 = follow the accent color
   final String bubbleShape; // round | soft | square
   final bool amoled; // pure black background in dark mode
+  final int accent2; // ARGB, second color of the brand gradient
+  final String bgTone; // navy | teal | plum | forest | graphite
 
   const Settings({
     this.theme = 'system',
@@ -26,6 +28,8 @@ class Settings {
     this.bubbleColor = 0,
     this.bubbleShape = 'round',
     this.amoled = false,
+    this.accent2 = 0xFF3B82F6,
+    this.bgTone = 'navy',
   });
 
   Settings copyWith({
@@ -39,6 +43,8 @@ class Settings {
     int? bubbleColor,
     String? bubbleShape,
     bool? amoled,
+    int? accent2,
+    String? bgTone,
   }) =>
       Settings(
         theme: theme ?? this.theme,
@@ -51,6 +57,8 @@ class Settings {
         bubbleColor: bubbleColor ?? this.bubbleColor,
         bubbleShape: bubbleShape ?? this.bubbleShape,
         amoled: amoled ?? this.amoled,
+        accent2: accent2 ?? this.accent2,
+        bgTone: bgTone ?? this.bgTone,
       );
 
   double get bubbleRadius => bubbleShape == 'square' ? 6 : (bubbleShape == 'soft' ? 12 : 20);
@@ -67,11 +75,13 @@ class Settings {
       other.fontScale == fontScale &&
       other.bubbleColor == bubbleColor &&
       other.bubbleShape == bubbleShape &&
-      other.amoled == amoled;
+      other.amoled == amoled &&
+      other.accent2 == accent2 &&
+      other.bgTone == bgTone;
 
   @override
   int get hashCode => Object.hash(theme, language, accent, chatBackground, blurSensitive, blockAds,
-      fontScale, bubbleColor, bubbleShape, amoled);
+      fontScale, bubbleColor, bubbleShape, amoled, accent2, bgTone);
 }
 
 /// Token + settings only; no messages are cached on disk. Values live in a small string map that is
@@ -102,6 +112,8 @@ class Prefs {
         bubbleColor: int.tryParse(_m['bubbleColor'] ?? '') ?? 0,
         bubbleShape: _m['bubbleShape'] ?? 'round',
         amoled: _m['amoled'] == 'true',
+        accent2: int.tryParse(_m['accent2'] ?? '') ?? 0xFF3B82F6,
+        bgTone: _m['bgTone'] ?? 'navy',
       );
 
   Future<void> saveSettings(Settings s) async {
@@ -115,6 +127,8 @@ class Prefs {
     _put('bubbleColor', s.bubbleColor.toString());
     _put('bubbleShape', s.bubbleShape);
     _put('amoled', s.amoled.toString());
+    _put('accent2', s.accent2.toString());
+    _put('bgTone', s.bgTone);
   }
 
   String? raw(String key) => _m[key];

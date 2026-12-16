@@ -81,12 +81,72 @@ class SettingsScreen extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.all(12),
                 children: [
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 6, bottom: 4),
+                      child: Column(
+                        children: [
+                          RoundAvatar(controller.session?.username ?? 'H', size: 84, brand: true),
+                          const SizedBox(height: 8),
+                          Text(controller.session?.username ?? '',
+                              style: TextStyle(color: c.text, fontSize: 20, fontWeight: FontWeight.w800)),
+                        ],
+                      ),
+                    ),
+                  ),
                   section(s.t('appearance')),
-                  choice(
-                    s.t('themeLabel'),
-                    [('system', s.t('themeSystem')), ('dark', s.t('themeDark')), ('light', s.t('themeLight'))],
-                    st.theme,
-                    (v) => controller.updateSettings(st.copyWith(theme: v)),
+                  Glass(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(s.t('modeLabel'), style: TextStyle(color: c.text, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            for (final m in [
+                              ('system', Icons.brightness_auto, s.t('themeSystem')),
+                              ('dark', Icons.dark_mode, s.t('themeDark')),
+                              ('light', Icons.light_mode, s.t('themeLight')),
+                              ('amoled', Icons.contrast, s.t('modeAmoled')),
+                            ])
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () => controller.updateSettings(m.$1 == 'amoled'
+                                      ? st.copyWith(theme: 'dark', amoled: true)
+                                      : st.copyWith(theme: m.$1, amoled: false)),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 200),
+                                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                    decoration: BoxDecoration(
+                                      gradient: (st.amoled ? 'amoled' : st.theme) == m.$1 ? c.brand : null,
+                                      color: (st.amoled ? 'amoled' : st.theme) == m.$1 ? null : c.glassStrong,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        Icon(m.$2,
+                                            size: 22,
+                                            color: (st.amoled ? 'amoled' : st.theme) == m.$1 ? c.onAccent : c.text),
+                                        const SizedBox(height: 4),
+                                        Text(m.$3,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: (st.amoled ? 'amoled' : st.theme) == m.$1
+                                                    ? c.onAccent
+                                                    : c.text)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 8),
                   choice(
@@ -101,24 +161,61 @@ class SettingsScreen extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(s.t('accentLabel'), style: TextStyle(color: c.text, fontWeight: FontWeight.w600)),
+                        Text(s.t('brandColorsLabel'), style: TextStyle(color: c.text, fontWeight: FontWeight.w600)),
                         const SizedBox(height: 10),
                         Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
+                          spacing: 12,
+                          runSpacing: 12,
                           children: [
-                            for (final color in accentPresets)
+                            for (final g in gradientPresets)
                               GestureDetector(
-                                onTap: () => controller.updateSettings(st.copyWith(accent: color)),
+                                onTap: () => controller.updateSettings(st.copyWith(accent: g.$1, accent2: g.$2)),
                                 child: Container(
-                                  width: 38,
-                                  height: 38,
+                                  width: 42,
+                                  height: 42,
                                   decoration: BoxDecoration(
-                                    color: Color(color),
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: [Color(g.$1), Color(g.$2)],
+                                    ),
                                     shape: BoxShape.circle,
                                     border: Border.all(
-                                      color: st.accent == color ? c.text : Colors.transparent,
+                                      color: st.accent == g.$1 && st.accent2 == g.$2 ? c.text : Colors.transparent,
                                       width: 3,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        Text(s.t('bgToneLabel'), style: TextStyle(color: c.text, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 12,
+                          children: [
+                            for (final tn in bgTones)
+                              GestureDetector(
+                                onTap: () => controller.updateSettings(st.copyWith(bgTone: tn.id)),
+                                child: Container(
+                                  width: 42,
+                                  height: 42,
+                                  decoration: BoxDecoration(
+                                    color: c.dark ? tn.surface : tn.light,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: st.bgTone == tn.id ? c.accent : c.border,
+                                      width: st.bgTone == tn.id ? 3 : 1,
+                                    ),
+                                  ),
+                                  child: Center(
+                                    child: Container(
+                                      width: 14,
+                                      height: 14,
+                                      decoration: BoxDecoration(
+                                          color: c.dark ? tn.dark : Colors.white, shape: BoxShape.circle),
                                     ),
                                   ),
                                 ),
@@ -142,9 +239,6 @@ class SettingsScreen extends StatelessWidget {
                     st.chatBackground,
                     (v) => controller.updateSettings(st.copyWith(chatBackground: v)),
                   ),
-                  const SizedBox(height: 8),
-                  toggle(s.t('amoledLabel'), s.t('amoledHint'), st.amoled,
-                      (v) => controller.updateSettings(st.copyWith(amoled: v))),
                   section(s.t('chatSection')),
                   Glass(
                     padding: const EdgeInsets.all(12),

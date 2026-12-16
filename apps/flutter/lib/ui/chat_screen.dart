@@ -461,7 +461,7 @@ class _ChatScreenState extends State<ChatScreen> {
             children: [
               SizedBox(
                 width: _avatarSlot,
-                child: lastInGroup ? HexAvatar(m.username, size: 28) : null,
+                child: lastInGroup ? RoundAvatar(m.username, size: 28) : null,
               ),
               const SizedBox(width: 4),
               Flexible(child: bubble),
@@ -573,7 +573,10 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
     return Container(
-      color: c.glass,
+      decoration: BoxDecoration(
+        color: c.dark ? c.surface.withOpacity(0.9) : Colors.white.withOpacity(0.92),
+        border: Border(bottom: BorderSide(color: c.border)),
+      ),
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
       child: Row(
         children: [
@@ -582,13 +585,17 @@ class _ChatScreenState extends State<ChatScreen> {
             icon: Icon(Icons.arrow_back, color: c.text),
             tooltip: s.t('back'),
           ),
+          RoundAvatar('#', size: 40, brand: true, emoji: _c.channelIcons[widget.channel.id]),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('# ${widget.channel.name}',
-                    maxLines: 1, style: TextStyle(color: c.text, fontWeight: FontWeight.w800)),
-                Text('${session.online} ${s.t('online')}', style: TextStyle(color: c.muted, fontSize: 12)),
+                Text(widget.channel.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: c.text, fontSize: 16, fontWeight: FontWeight.w800)),
+                Text('${session.online} ${s.t('online')}', style: TextStyle(color: c.accent, fontSize: 12)),
               ],
             ),
           ),
@@ -599,7 +606,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           IconButton(
             onPressed: _c.openMembers,
-            icon: Icon(Icons.person, color: c.text),
+            icon: Icon(Icons.group_outlined, color: c.text),
             tooltip: s.t('members'),
           ),
         ],
@@ -731,7 +738,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             clipBehavior: Clip.none,
                             children: [
                               Material(
-                                color: c.dark ? const Color(0xFF12302D) : Colors.white,
+                                color: c.dark ? c.surface : Colors.white,
                                 shape: CircleBorder(side: BorderSide(color: c.border)),
                                 elevation: 3,
                                 child: InkWell(
@@ -830,31 +837,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       _toBottom();
                     },
                   ),
-                Container(
-                  color: c.glass,
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6, bottom: 10),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => setState(() => _showGifs = !_showGifs),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: _showGifs ? c.accent : c.glassStrong,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(s.t('gifLabel'),
-                                style: TextStyle(
-                                    color: _showGifs ? c.onAccent : c.accent,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 13)),
-                          ),
-                        ),
-                      ),
                       Expanded(
                         child: TextField(
                           controller: _text,
@@ -868,23 +855,56 @@ class _ChatScreenState extends State<ChatScreen> {
                             hintText: s.t('typeMessage'),
                             hintStyle: TextStyle(color: c.muted),
                             filled: true,
-                            fillColor: c.inputBg,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            fillColor: c.dark ? c.surface.withOpacity(0.92) : Colors.white,
+                            contentPadding: const EdgeInsetsDirectional.fromSTEB(18, 12, 6, 12),
+                            suffixIcon: Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => setState(() => _showGifs = !_showGifs),
+                                child: Container(
+                                  alignment: Alignment.center,
+                                  width: 42,
+                                  decoration: BoxDecoration(
+                                    gradient: _showGifs ? c.brand : null,
+                                    color: _showGifs ? null : c.glassStrong,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(s.t('gifLabel'),
+                                      style: TextStyle(
+                                          color: _showGifs ? c.onAccent : c.accent,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 12)),
+                                ),
+                              ),
+                            ),
                             enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(22),
+                              borderRadius: BorderRadius.circular(26),
                               borderSide: BorderSide(color: c.border),
                             ),
                             focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(22),
+                              borderRadius: BorderRadius.circular(26),
                               borderSide: BorderSide(color: c.accent),
                             ),
                           ),
                         ),
                       ),
-                      IconButton(
-                        onPressed: _text.text.trim().isEmpty ? null : () => _submit(session),
-                        icon: Icon(Icons.send, color: _text.text.trim().isEmpty ? c.muted : c.accent),
-                        tooltip: s.t('send'),
+                      const SizedBox(width: 8),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          gradient: _text.text.trim().isEmpty ? null : c.brand,
+                          color: _text.text.trim().isEmpty ? c.glassStrong : null,
+                          shape: BoxShape.circle,
+                        ),
+                        child: IconButton(
+                          onPressed: _text.text.trim().isEmpty ? null : () => _submit(session),
+                          icon: Icon(Icons.send_rounded,
+                              size: 22, color: _text.text.trim().isEmpty ? c.muted : c.onAccent),
+                          tooltip: s.t('send'),
+                        ),
                       ),
                     ],
                   ),
@@ -987,7 +1007,8 @@ class _Bubble extends StatelessWidget {
     final s = context.s;
     final st = context.settings;
     final base = st.bubbleColor == 0 ? c.accent : Color(st.bubbleColor);
-    final onBase = base.computeLuminance() > 0.38 ? const Color(0xFF05201E) : Colors.white;
+    final end = st.bubbleColor == 0 ? c.accent2 : base.withOpacity(0.78);
+    final onBase = Color.lerp(base, end, 0.5)!.computeLuminance() > 0.34 ? const Color(0xFF06182A) : Colors.white;
     final trimmed = message.content.trim();
     final isGif = gifUrlRegex.hasMatch(trimmed);
     final reply = message.replyTo;
@@ -1017,12 +1038,14 @@ class _Bubble extends StatelessWidget {
             gradient: bigEmoji
                 ? null
                 : LinearGradient(
-                    colors: mine ? [base, base.withOpacity(0.78)] : [c.bubbleOther, c.bubbleOther],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: mine ? [base, end] : [c.bubbleOther, c.bubbleOther],
                   ),
             border: bigEmoji
                 ? null
                 : Border.all(
-                    color: (mentionsMe && !mine) ? c.accent : c.border,
+                    color: (mentionsMe && !mine) ? c.accent : (mine ? Colors.transparent : c.border),
                     width: (mentionsMe && !mine) ? 1.5 : 1,
                   ),
             boxShadow: highlight

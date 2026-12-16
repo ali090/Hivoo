@@ -72,8 +72,10 @@ class _HivvoAppState extends State<HivvoApp> {
 
   Strings _currentStrings() => _arabic(widget.controller.settings) ? stringsAr : stringsEn;
 
-  ThemeData _theme(Brightness b, Color accent, bool amoled) {
-    final colors = HivvoColors.build(b == Brightness.dark, accent, amoled: amoled);
+  ThemeData _theme(Brightness b, Settings st) {
+    final accent = Color(st.accent);
+    final colors = HivvoColors.build(b == Brightness.dark, accent,
+        accent2: Color(st.accent2), tone: st.bgTone, amoled: st.amoled);
     return ThemeData(
       useMaterial3: true,
       brightness: b,
@@ -101,19 +103,20 @@ class _HivvoAppState extends State<HivvoApp> {
           title: 'Hivvo',
           debugShowCheckedModeBanner: false,
           scaffoldMessengerKey: _messenger,
-          themeMode: st.theme == 'dark'
+          themeMode: (st.theme == 'dark' || st.amoled)
               ? ThemeMode.dark
               : st.theme == 'light'
                   ? ThemeMode.light
                   : ThemeMode.system,
-          theme: _theme(Brightness.light, accent, st.amoled),
-          darkTheme: _theme(Brightness.dark, accent, st.amoled),
+          theme: _theme(Brightness.light, st),
+          darkTheme: _theme(Brightness.dark, st),
           builder: (context, child) {
             final dark = Theme.of(context).brightness == Brightness.dark;
             final mq = MediaQuery.of(context);
             final system = mq.textScaler.scale(100) / 100;
             return HivvoScope(
-              colors: HivvoColors.build(dark, accent, amoled: st.amoled),
+              colors: HivvoColors.build(dark, accent,
+                  accent2: Color(st.accent2), tone: st.bgTone, amoled: st.amoled),
               strings: arabic ? stringsAr : stringsEn,
               settings: st,
               child: MediaQuery(

@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -64,12 +66,22 @@ class HomeScreen extends StatelessWidget {
           child: ListView(
             children: [
               ListTile(
-                leading: const HexAvatar('H', size: 44),
+                leading: RoundAvatar(controller.session?.username ?? 'H', size: 44, brand: true),
                 title: Text(controller.session?.username ?? '',
                     style: TextStyle(color: c.text, fontWeight: FontWeight.w700)),
                 subtitle: Text('Hivvo', style: TextStyle(color: c.muted)),
               ),
               const Divider(),
+              if (selected != null)
+                ListTile(
+                  leading: Icon(Icons.vpn_key_outlined, color: c.accent),
+                  title: Text('${s.t('yourInviteCode')}: ${selected.inviteCode}', style: TextStyle(color: c.text)),
+                  trailing: Text(s.t('copy'), style: TextStyle(color: c.accent, fontWeight: FontWeight.w700)),
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: selected.inviteCode));
+                    Navigator.of(context).pop();
+                  },
+                ),
               ListTile(
                 leading: Icon(Icons.add, color: c.accent),
                 title: Text(s.t('createCommunity'), style: TextStyle(color: c.text)),
@@ -107,118 +119,219 @@ class HomeScreen extends StatelessWidget {
         ),
       ),
       floatingActionButton: (selected != null && canModerate(selected.role))
-          ? FloatingActionButton(
-              backgroundColor: c.accent,
-              foregroundColor: c.onAccent,
-              tooltip: s.t('createChannel'),
-              onPressed: () => _createChannel(context),
-              child: const Icon(Icons.add),
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 74),
+              child: Tooltip(
+                message: s.t('createChannel'),
+                child: Container(
+                  width: 58,
+                  height: 58,
+                  decoration: BoxDecoration(
+                    gradient: c.brand,
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [BoxShadow(color: c.accent2.withOpacity(0.45), blurRadius: 22, offset: const Offset(0, 8))],
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => _createChannel(context),
+                      child: Icon(Icons.add, color: c.onAccent, size: 28),
+                    ),
+                  ),
+                ),
+              ),
             )
           : null,
       body: AppBackdrop(
         child: SafeArea(
-          child: Column(
+          child: Stack(
             children: [
-              Row(
+              Column(
                 children: [
-                  Builder(
-                    builder: (ctx) => IconButton(
-                      onPressed: () => Scaffold.of(ctx).openDrawer(),
-                      icon: Icon(Icons.menu, color: c.text),
-                      tooltip: s.t('menu'),
+                  Padding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 12, 4),
+                    child: Row(
+                      children: [
+                        Builder(
+                          builder: (ctx) => GestureDetector(
+                            onTap: () => Scaffold.of(ctx).openDrawer(),
+                            child: RoundAvatar(controller.session?.username ?? 'H', size: 40, brand: true),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            selected?.name ?? 'Hivvo',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: c.text, fontSize: 24, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        if (selected != null)
+                          IconButton(
+                            onPressed: () => showQrDialog(context, controller.inviteLink(selected.inviteCode)),
+                            icon: Icon(Icons.qr_code_2, color: c.text),
+                            tooltip: 'QR',
+                          ),
+                      ],
                     ),
                   ),
+                  SizedBox(
+                    height: 92,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      children: [
+                        for (final sv in servers)
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 14),
+                            child: GestureDetector(
+                              onTap: () => controller.selectServer(sv.id),
+                              child: SizedBox(
+                                width: 64,
+                                child: Column(
+                                  children: [
+                                    RoundAvatar(sv.name, size: 48, ring: sv.id == controller.selectedServerId),
+                                    const SizedBox(height: 4),
+                                    Text(sv.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            color: sv.id == controller.selectedServerId ? c.text : c.muted,
+                                            fontSize: 12,
+                                            fontWeight: sv.id == controller.selectedServerId
+                                                ? FontWeight.w700
+                                                : FontWeight.w500)),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        GestureDetector(
+                          onTap: () => _joinServer(context),
+                          child: SizedBox(
+                            width: 64,
+                            child: Column(
+                              children: [
+                                Container(
+                                  width: 56,
+                                  height: 56,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: c.muted, width: 1.5),
+                                  ),
+                                  child: Icon(Icons.add, color: c.muted),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(s.t('join'), style: TextStyle(color: c.muted, fontSize: 12)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (controller.sharedText != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      child: Glass(
+                        radius: 14,
+                        padding: const EdgeInsetsDirectional.only(start: 14, end: 4, top: 6, bottom: 6),
+                        child: Row(
+                          children: [
+                            Icon(Icons.share, size: 18, color: c.accent),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(s.t('shareToChannel'),
+                                      style: TextStyle(color: c.accent, fontSize: 12, fontWeight: FontWeight.w700)),
+                                  Text(controller.sharedText!.replaceAll('\n', ' '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: c.muted, fontSize: 12)),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: controller.clearSharedText,
+                              icon: Icon(Icons.close, size: 18, color: c.muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   Expanded(
-                    child: Text(
-                      selected?.name ?? 'Hivvo',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: c.text, fontSize: 20, fontWeight: FontWeight.w800),
+                    child: Container(
+                      margin: const EdgeInsets.only(top: 4),
+                      decoration: BoxDecoration(
+                        color: c.glass,
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+                        border: Border(top: BorderSide(color: c.border)),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+                        child: _body(context, selected, channels),
+                      ),
                     ),
                   ),
                 ],
               ),
-              if (servers.isNotEmpty)
-                SizedBox(
-                  height: 44,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    itemCount: servers.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (context, i) {
-                      final sv = servers[i];
-                      final active = sv.id == controller.selectedServerId;
-                      return ChoiceChip(
-                        avatar: HexAvatar(sv.name, size: 22),
-                        label: Text(sv.name),
-                        selected: active,
-                        selectedColor: c.accent,
-                        backgroundColor: c.glass,
-                        labelStyle: TextStyle(color: active ? c.onAccent : c.text, fontWeight: FontWeight.w600),
-                        side: BorderSide(color: c.border),
-                        showCheckmark: false,
-                        onSelected: (_) => controller.selectServer(sv.id),
-                      );
-                    },
-                  ),
-                ),
-              if (selected != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  child: Glass(
-                    radius: 14,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text('${s.t('yourInviteCode')}: ${selected.inviteCode}',
-                              style: TextStyle(color: c.muted)),
-                        ),
-                        TextButton(
-                          onPressed: () => showQrDialog(context, controller.inviteLink(selected.inviteCode)),
-                          child: Text('QR', style: TextStyle(color: c.accent, fontWeight: FontWeight.w700)),
-                        ),
-                        TextButton(
-                          onPressed: () => Clipboard.setData(ClipboardData(text: selected.inviteCode)),
-                          child: Text(s.t('copy'), style: TextStyle(color: c.accent, fontWeight: FontWeight.w700)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              if (controller.sharedText != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  child: Glass(
-                    radius: 14,
-                    padding: const EdgeInsetsDirectional.only(start: 14, end: 4, top: 6, bottom: 6),
-                    child: Row(
-                      children: [
-                        Icon(Icons.share, size: 18, color: c.accent),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(s.t('shareToChannel'),
-                                  style: TextStyle(color: c.accent, fontSize: 12, fontWeight: FontWeight.w700)),
-                              Text(controller.sharedText!.replaceAll('\n', ' '),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: c.muted, fontSize: 12)),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: controller.clearSharedText,
-                          icon: Icon(Icons.close, size: 18, color: c.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              Expanded(child: _body(context, selected, channels)),
+              PositionedDirectional(
+                start: 16,
+                end: 16,
+                bottom: 12,
+                child: _navBar(context),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _navBar(BuildContext context) {
+    final c = context.c;
+    final s = context.s;
+    Widget item(IconData icon, String label, bool active, VoidCallback? onTap) => Expanded(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(24),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 24, color: active ? c.accent : c.muted),
+                  const SizedBox(height: 2),
+                  Text(label,
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: active ? c.accent : c.muted,
+                          fontWeight: active ? FontWeight.w700 : FontWeight.w500)),
+                ],
+              ),
+            ),
+          ),
+        );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(30),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Container(
+          decoration: BoxDecoration(
+            color: c.dark ? c.surface.withOpacity(0.85) : Colors.white.withOpacity(0.92),
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: c.border),
+          ),
+          child: Row(
+            children: [
+              item(Icons.chat_bubble_rounded, s.t('chatsTab'), true, null),
+              item(Icons.group_rounded, s.t('members'),
+                  false, controller.selectedServer == null ? null : controller.openMembers),
+              item(Icons.settings_rounded, s.t('settings'), false, controller.openSettings),
             ],
           ),
         ),
@@ -280,7 +393,7 @@ class HomeScreen extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const HexAvatar('H', size: 110),
+              const RoundAvatar('H', size: 110, brand: true),
               const SizedBox(height: 12),
               Text(s.t('noCommunitiesTitle'),
                   style: TextStyle(color: c.text, fontSize: 22, fontWeight: FontWeight.w800)),
@@ -308,7 +421,7 @@ class HomeScreen extends StatelessWidget {
       return Center(child: Text(s.t('noChannels'), style: TextStyle(color: c.muted)));
     }
     return ReorderableListView.builder(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 88),
+      padding: const EdgeInsets.fromLTRB(0, 8, 0, 96),
       itemCount: channels.length,
       onReorder: controller.reorderChannel,
       itemBuilder: (context, i) {
@@ -320,22 +433,38 @@ class HomeScreen extends StatelessWidget {
         final preview = last == null
             ? s.t('noChannelMessages')
             : '${last.username}: ${last.hasImage && last.content.isEmpty ? s.t('photo') : (gifUrlRegex.hasMatch(last.content.trim()) ? s.t('gifWord') : last.content.replaceAll('\n', ' '))}';
-        return Padding(
+        final hot = unread > 0 && !isMuted;
+        return Material(
           key: ValueKey(ch.id),
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Glass(
+          color: hot ? c.accent.withOpacity(0.10) : Colors.transparent,
+          child: InkWell(
             onTap: () => controller.openChannel(ch),
-            padding: const EdgeInsetsDirectional.only(start: 14, end: 2, top: 10, bottom: 10),
-            child: Row(
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(start: 16, end: 4, top: 10, bottom: 10),
+              child: Row(
               children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(color: c.accent.withOpacity(0.16), shape: BoxShape.circle),
+                Opacity(
+                  opacity: isMuted ? 0.6 : 1,
                   child: icon != null
-                      ? Text(icon, style: const TextStyle(fontSize: 21))
-                      : Text('#', style: TextStyle(color: c.accent, fontSize: 20, fontWeight: FontWeight.w800)),
+                      ? Container(
+                          width: 54,
+                          height: 54,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(color: c.accent.withOpacity(0.18), shape: BoxShape.circle),
+                          child: Text(icon, style: const TextStyle(fontSize: 26)),
+                        )
+                      : Container(
+                          width: 54,
+                          height: 54,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                              gradient: isMuted ? null : c.brand,
+                              color: isMuted ? c.glassStrong : null,
+                              shape: BoxShape.circle),
+                          child: Text('#',
+                              style: TextStyle(
+                                  color: isMuted ? c.muted : c.onAccent, fontSize: 24, fontWeight: FontWeight.w800)),
+                        ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -377,7 +506,9 @@ class HomeScreen extends StatelessWidget {
                         constraints: const BoxConstraints(minWidth: 22),
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                         decoration: BoxDecoration(
-                            color: isMuted ? c.glassStrong : c.accent, borderRadius: BorderRadius.circular(50)),
+                            gradient: isMuted ? null : c.brand,
+                            color: isMuted ? c.glassStrong : null,
+                            borderRadius: BorderRadius.circular(50)),
                         child: Text(unread > 99 ? '99+' : '$unread',
                             textAlign: TextAlign.center,
                             style: TextStyle(
@@ -400,6 +531,7 @@ class HomeScreen extends StatelessWidget {
                   ],
                 ),
               ],
+            ),
             ),
           ),
         );

@@ -23,7 +23,7 @@ class MembersScreen extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              HexAvatar(m.username, size: 84),
+              RoundAvatar(m.username, size: 84),
               const SizedBox(height: 12),
               Text(m.username, style: TextStyle(color: c.text, fontSize: 22, fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
@@ -101,7 +101,7 @@ class MembersScreen extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     child: Row(
                       children: [
-                        HexAvatar(m.username, size: 42),
+                        RoundAvatar(m.username, size: 42),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(

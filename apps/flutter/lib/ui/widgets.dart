@@ -125,14 +125,24 @@ class PrimaryButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    return SizedBox(
+    return Container(
       width: double.infinity,
-      height: 48,
+      height: 50,
+      decoration: BoxDecoration(
+        gradient: onPressed == null ? null : c.brand,
+        color: onPressed == null ? c.glassStrong : null,
+        borderRadius: BorderRadius.circular(25),
+        boxShadow: onPressed == null
+            ? const []
+            : [BoxShadow(color: c.accent2.withOpacity(0.35), blurRadius: 16, offset: const Offset(0, 6))],
+      ),
       child: FilledButton(
         style: FilledButton.styleFrom(
-          backgroundColor: c.accent,
+          backgroundColor: Colors.transparent,
+          disabledBackgroundColor: Colors.transparent,
+          shadowColor: Colors.transparent,
           foregroundColor: c.onAccent,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),
         ),
         onPressed: busy ? null : onPressed,
         child: busy
@@ -141,7 +151,59 @@ class PrimaryButton extends StatelessWidget {
                 height: 20,
                 child: CircularProgressIndicator(strokeWidth: 2, color: c.onAccent),
               )
-            : Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+            : Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+      ),
+    );
+  }
+}
+
+/// Round avatar with the name's initial on the brand gradient (or a hue from the name).
+class RoundAvatar extends StatelessWidget {
+  const RoundAvatar(this.name, {super.key, this.size = 44, this.brand = false, this.emoji, this.ring = false});
+  final String name;
+  final double size;
+  final bool brand; // use the brand gradient instead of the name's hue
+  final String? emoji;
+  final bool ring; // gradient ring around the avatar (selected)
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    var hash = 0;
+    for (final r in name.runes) {
+      hash = (hash * 31 + r) & 0x7fffffff;
+    }
+    final h = (hash % 360).toDouble();
+    final g = brand
+        ? c.brand
+        : LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              HSLColor.fromAHSL(1, h, 0.6, 0.5).toColor(),
+              HSLColor.fromAHSL(1, (h + 40) % 360, 0.6, 0.36).toColor(),
+            ],
+          );
+    final letter = name.isEmpty ? '?' : String.fromCharCode(name.runes.first).toUpperCase();
+    final core = Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(gradient: g, shape: BoxShape.circle),
+      child: emoji != null
+          ? Text(emoji!, style: TextStyle(fontSize: size * 0.46))
+          : Text(letter,
+              style: TextStyle(
+                  color: brand ? c.onAccent : Colors.white, fontWeight: FontWeight.w800, fontSize: size * 0.42)),
+    );
+    if (!ring) return core;
+    return Container(
+      padding: const EdgeInsets.all(2.5),
+      decoration: BoxDecoration(gradient: c.brand, shape: BoxShape.circle),
+      child: Container(
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(color: c.bg, shape: BoxShape.circle),
+        child: core,
       ),
     );
   }
