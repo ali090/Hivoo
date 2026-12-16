@@ -37,7 +37,7 @@ class HivvoColors {
     required this.danger,
   });
 
-  factory HivvoColors.build(bool dark, Color accent) {
+  factory HivvoColors.build(bool dark, Color accent, {bool amoled = false}) {
     final onAccent = accent.computeLuminance() > 0.38 ? const Color(0xFF05201E) : Colors.white;
     if (dark) {
       const text = Color(0xFFE8FBF9);
@@ -45,9 +45,9 @@ class HivvoColors {
         dark: true,
         accent: accent,
         onAccent: onAccent,
-        bg: const Color(0xFF04100F),
-        glow1: accent.withOpacity(0.28),
-        glow2: const Color(0xFF0A788C).withOpacity(0.22),
+        bg: amoled ? const Color(0xFF000000) : const Color(0xFF04100F),
+        glow1: accent.withOpacity(amoled ? 0.12 : 0.28),
+        glow2: const Color(0xFF0A788C).withOpacity(amoled ? 0.08 : 0.22),
         glass: Colors.white.withOpacity(0.06),
         glassStrong: Colors.white.withOpacity(0.11),
         border: Colors.white.withOpacity(0.13),
@@ -58,21 +58,21 @@ class HivvoColors {
         danger: const Color(0xFFFF6B7A),
       );
     }
-    const text = Color(0xFF072523);
+    const text = Color(0xFF0B1F1E);
     return HivvoColors(
       dark: false,
       accent: accent,
       onAccent: onAccent,
-      bg: const Color(0xFFEAFBF8),
-      glow1: accent.withOpacity(0.35),
-      glow2: const Color(0xFF78C8FF).withOpacity(0.28),
-      glass: Colors.white.withOpacity(0.55),
-      glassStrong: Colors.white.withOpacity(0.82),
-      border: const Color(0xFF04100F).withOpacity(0.10),
+      bg: const Color(0xFFF4F8F8),
+      glow1: accent.withOpacity(0.16),
+      glow2: const Color(0xFF78C8FF).withOpacity(0.12),
+      glass: Colors.white.withOpacity(0.85),
+      glassStrong: const Color(0xFFE6EEEE),
+      border: const Color(0xFF04100F).withOpacity(0.09),
       text: text,
-      muted: text.withOpacity(0.62),
-      bubbleOther: Colors.white.withOpacity(0.88),
-      inputBg: Colors.white.withOpacity(0.7),
+      muted: text.withOpacity(0.60),
+      bubbleOther: Colors.white,
+      inputBg: Colors.white,
       danger: const Color(0xFFD62839),
     );
   }

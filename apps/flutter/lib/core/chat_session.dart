@@ -30,6 +30,11 @@ class ChatSession extends ChangeNotifier {
   List<ChatMessage> messages = const [];
   int online = 0;
 
+  /// userId -> how far each member has read (drives the "seen by" line).
+  final Map<String, ReadMark> reads = {};
+  int _lastReadSent = 0;
+  Timer? _readTimer;
+
   /// False until the first history frame arrives (used to show a skeleton instead of "no messages").
   bool loaded = false;
   SocketStatus status = SocketStatus.connecting;
@@ -114,7 +119,13 @@ class ChatSession extends ChangeNotifier {
               .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
               .toList();
           _typing.clear();
+          reads.clear();
+          for (final r in (obj['reads'] as List? ?? const [])) {
+            final mark = ReadMark.fromJson((r as Map).cast<String, dynamic>());
+            reads[mark.userId] = mark;
+          }
           loaded = true;
+          _scheduleRead();
           break;
         case 'message':
           final m = ChatMessage.fromJson(obj['message'] as Map<String, dynamic>);
@@ -128,6 +139,11 @@ class ChatSession extends ChangeNotifier {
             messages = [...list, m];
           }
           _typing.remove(m.username)?.cancel();
+          if (m.userId != userId) _scheduleRead();
+          break;
+        case 'read':
+          final rm = ReadMark.fromJson(obj);
+          if (rm.userId != userId) reads[rm.userId] = rm;
           break;
         case 'typing':
           final name = (obj['username'] as String?) ?? '';
@@ -209,6 +225,21 @@ class ChatSession extends ChangeNotifier {
     _lastTypingSent = now;
     _send({'type': 'typing'});
   }
+
+  /// Reports the newest message we have on screen as read (debounced).
+  void _scheduleRead() {
+    _readTimer?.cancel();
+    _readTimer = Timer(const Duration(milliseconds: 600), () {
+      final real = messages.where((m) => !m.pending);
+      if (real.isEmpty) return;
+      final newest = real.last.createdAt;
+      if (newest <= _lastReadSent) return;
+      if (_send({'type': 'read', 'upTo': newest})) _lastReadSent = newest;
+    });
+  }
+
+  bool pin(String id, bool pinned) => _send({'type': 'pin', 'id': id, 'pinned': pinned});
+
   bool edit(String id, String content) => _send({'type': 'edit', 'id': id, 'content': content});
   bool delete(String id) => _send({'type': 'delete', 'id': id});
   bool react(String id, String emoji) => _send({'type': 'react', 'id': id, 'emoji': emoji});
@@ -217,6 +248,7 @@ class ChatSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _retry?.cancel();
+    _readTimer?.cancel();
     _errorTimer?.cancel();
     for (final t in _typing.values) {
       t.cancel();

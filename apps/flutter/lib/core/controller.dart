@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -18,6 +19,7 @@ class AppController extends ChangeNotifier {
   AppController(this._prefs) {
     settings = _prefs.loadSettings();
     _reads = _prefs.loadReads();
+    _loadChannelPrefs();
     api = HivvoApi(() => session?.token);
   }
 
@@ -45,6 +47,17 @@ class AppController extends ChangeNotifier {
 
   String? _pendingInvite;
 
+  /// Text shared from another app, waiting for the user to pick a channel.
+  String? sharedText;
+
+  /// Last-read time of the channel just opened, before it was marked read (for the "new messages" line).
+  int openedPrevRead = 0;
+
+  // ---- per-device channel customisation: muted, emoji icon, order ----
+  Set<String> muted = {};
+  Map<String, String> channelIcons = {};
+  Map<String, List<String>> channelOrder = {};
+
   /// channel id -> timestamp of the last message we have seen there.
   late Map<String, int> _reads;
   Timer? _poll;
@@ -68,12 +81,18 @@ class AppController extends ChangeNotifier {
 
   Future<void> init({String? initialInvite}) async {
     Native.onInvite = handleInvite;
+    Native.onShare = (text) {
+      sharedText = text;
+      notifyListeners();
+    };
     Native.onPip = (value) {
       inPip = value;
       notifyListeners();
     };
     Native.init();
     if (initialInvite != null) _pendingInvite = _cleanCode(initialInvite);
+    final sharedAtStart = await Native.initialShare();
+    if (sharedAtStart != null) sharedText = sharedAtStart;
     final fromNative = await Native.initialInvite();
     if (fromNative != null) _pendingInvite = _cleanCode(fromNative);
 
@@ -96,6 +115,101 @@ class AppController extends ChangeNotifier {
       }
     });
   }
+
+  void _loadChannelPrefs() {
+    final raw = _prefs.raw('chanPrefs');
+    if (raw == null) return;
+    try {
+      final o = jsonDecode(raw) as Map<String, dynamic>;
+      muted = {for (final e in (o['mute'] as List? ?? const [])) e.toString()};
+      channelIcons = {
+        for (final e in ((o['icon'] as Map?) ?? const {}).entries) e.key.toString(): e.value.toString(),
+      };
+      channelOrder = {
+        for (final e in ((o['order'] as Map?) ?? const {}).entries)
+          e.key.toString(): ((e.value as List?) ?? const []).map((x) => x.toString()).toList(),
+      };
+    } catch (_) {}
+  }
+
+  void _saveChannelPrefs() => _prefs.putRaw(
+      'chanPrefs', jsonEncode({'mute': muted.toList(), 'icon': channelIcons, 'order': channelOrder}));
+
+  /// Channels in the order the user arranged them (new ones go last).
+  List<ChannelInfo> get orderedChannels {
+    final id = selectedServerId;
+    final saved = id == null ? null : channelOrder[id];
+    if (saved == null || saved.isEmpty) return channels;
+    final rank = {for (var i = 0; i < saved.length; i++) saved[i]: i};
+    final index = {for (var i = 0; i < channels.length; i++) channels[i].id: i};
+    final list = [...channels];
+    list.sort((a, b) {
+      final r = (rank[a.id] ?? 1 << 20).compareTo(rank[b.id] ?? 1 << 20);
+      return r != 0 ? r : index[a.id]!.compareTo(index[b.id]!);
+    });
+    return list;
+  }
+
+  void reorderChannel(int oldIndex, int newIndex) {
+    final id = selectedServerId;
+    if (id == null) return;
+    final ids = orderedChannels.map((c) => c.id).toList();
+    if (newIndex > oldIndex) newIndex -= 1;
+    ids.insert(newIndex, ids.removeAt(oldIndex));
+    channelOrder[id] = ids;
+    _saveChannelPrefs();
+    notifyListeners();
+  }
+
+  void toggleMute(String channelId) {
+    if (!muted.remove(channelId)) muted.add(channelId);
+    _saveChannelPrefs();
+    notifyListeners();
+  }
+
+  void setChannelIcon(String channelId, String? emoji) {
+    if (emoji == null) {
+      channelIcons.remove(channelId);
+    } else {
+      channelIcons[channelId] = emoji;
+    }
+    _saveChannelPrefs();
+    notifyListeners();
+  }
+
+  /// Hands the shared text to the chat that opens next (and clears it).
+  String? takeSharedText() {
+    final t = sharedText;
+    sharedText = null;
+    return t;
+  }
+
+  void clearSharedText() {
+    sharedText = null;
+    notifyListeners();
+  }
+
+  /// Changes the user's name. Returns an error code, or null on success.
+  Future<String?> renameMe(String name) async {
+    final current = session;
+    if (current == null) return 'generic';
+    try {
+      final updated = await api.renameMe(name.trim());
+      session = Session(current.token, current.userId, updated);
+      await _prefs.saveSession(session!);
+      members = [
+        for (final m in members) m.userId == current.userId ? Member(m.userId, updated, m.role, m.joinedAt) : m,
+      ];
+      notifyListeners();
+      return null;
+    } on ApiException catch (e) {
+      if (e.status == 401) await _localSignOut();
+      return e.code;
+    }
+  }
+
+  Future<List<ChatMessage>> searchMessages(String channelId, String query) =>
+      api.searchMessages(channelId, query);
 
   /// Reloads the channel list quietly (no spinner).
   Future<void> refreshChannels() async {
@@ -358,6 +472,7 @@ class AppController extends ChangeNotifier {
       onKicked: _onKicked,
     );
     s.start();
+    openedPrevRead = _reads[channel.id] ?? 0;
     _markRead(channel.id, channel.last?.createdAt ?? 0);
     channels = [for (final ch in channels) ch.id == channel.id ? ch.withUnread(0) : ch];
     chat = s;

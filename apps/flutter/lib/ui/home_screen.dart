@@ -16,6 +16,8 @@ String _when(BuildContext context, int ts) {
   return '${d.day}/${d.month}';
 }
 
+const _channelEmojis = ['💬', '🎮', '🎵', '📸', '🍔', '⚽', '📚', '💼', '🏠', '❤️', '😂', '🔥', '🎉', '📢', '🛒', '✈️'];
+
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, required this.controller});
   final AppController controller;
@@ -52,7 +54,7 @@ class HomeScreen extends StatelessWidget {
     final s = context.s;
     final servers = controller.servers;
     final selected = controller.selectedServer;
-    final channels = controller.channels;
+    final channels = controller.orderedChannels;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -185,7 +187,81 @@ class HomeScreen extends StatelessWidget {
                     ),
                   ),
                 ),
+              if (controller.sharedText != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  child: Glass(
+                    radius: 14,
+                    padding: const EdgeInsetsDirectional.only(start: 14, end: 4, top: 6, bottom: 6),
+                    child: Row(
+                      children: [
+                        Icon(Icons.share, size: 18, color: c.accent),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(s.t('shareToChannel'),
+                                  style: TextStyle(color: c.accent, fontSize: 12, fontWeight: FontWeight.w700)),
+                              Text(controller.sharedText!.replaceAll('\n', ' '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: c.muted, fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: controller.clearSharedText,
+                          icon: Icon(Icons.close, size: 18, color: c.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               Expanded(child: _body(context, selected, channels)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _pickIcon(BuildContext context, ChannelInfo ch) {
+    final c = context.c;
+    final s = context.s;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: c.dark ? const Color(0xFF0A1C1A) : Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22), side: BorderSide(color: c.border)),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(s.t('channelIcon'), style: TextStyle(color: c.text, fontWeight: FontWeight.w700, fontSize: 16)),
+              const SizedBox(height: 10),
+              Wrap(
+                alignment: WrapAlignment.center,
+                children: [
+                  for (final e in _channelEmojis)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () {
+                        controller.setChannelIcon(ch.id, e);
+                        Navigator.of(ctx).pop();
+                      },
+                      child: Padding(padding: const EdgeInsets.all(9), child: Text(e, style: const TextStyle(fontSize: 26))),
+                    ),
+                ],
+              ),
+              TextButton(
+                onPressed: () {
+                  controller.setChannelIcon(ch.id, null);
+                  Navigator.of(ctx).pop();
+                },
+                child: Text(s.t('defaultIcon')),
+              ),
             ],
           ),
         ),
@@ -231,69 +307,100 @@ class HomeScreen extends StatelessWidget {
     if (channels.isEmpty) {
       return Center(child: Text(s.t('noChannels'), style: TextStyle(color: c.muted)));
     }
-    return ListView.separated(
+    return ReorderableListView.builder(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 88),
       itemCount: channels.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      onReorder: controller.reorderChannel,
       itemBuilder: (context, i) {
         final ch = channels[i];
         final last = ch.last;
+        final isMuted = controller.muted.contains(ch.id);
         final unread = ch.unread;
+        final icon = controller.channelIcons[ch.id];
         final preview = last == null
             ? s.t('noChannelMessages')
             : '${last.username}: ${last.hasImage && last.content.isEmpty ? s.t('photo') : (gifUrlRegex.hasMatch(last.content.trim()) ? s.t('gifWord') : last.content.replaceAll('\n', ' '))}';
-        return Glass(
-          onTap: () => controller.openChannel(ch),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: c.accent.withOpacity(0.16), shape: BoxShape.circle),
-                child: Text('#', style: TextStyle(color: c.accent, fontSize: 20, fontWeight: FontWeight.w800)),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        return Padding(
+          key: ValueKey(ch.id),
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Glass(
+            onTap: () => controller.openChannel(ch),
+            padding: const EdgeInsetsDirectional.only(start: 14, end: 2, top: 10, bottom: 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: c.accent.withOpacity(0.16), shape: BoxShape.circle),
+                  child: icon != null
+                      ? Text(icon, style: const TextStyle(fontSize: 21))
+                      : Text('#', style: TextStyle(color: c.accent, fontSize: 20, fontWeight: FontWeight.w800)),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(ch.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: c.text,
+                              fontSize: 16,
+                              fontWeight: unread > 0 && !isMuted ? FontWeight.w800 : FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(preview,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: unread > 0 && !isMuted ? c.text : c.muted, fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Text(ch.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            color: c.text, fontSize: 16, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600)),
-                    const SizedBox(height: 2),
-                    Text(preview,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: unread > 0 ? c.text : c.muted, fontSize: 13)),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isMuted) Icon(Icons.notifications_off, size: 13, color: c.muted),
+                        if (isMuted) const SizedBox(width: 4),
+                        if (last != null)
+                          Text(_when(context, last.createdAt),
+                              style: TextStyle(color: unread > 0 && !isMuted ? c.accent : c.muted, fontSize: 11)),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    if (unread > 0)
+                      Container(
+                        constraints: const BoxConstraints(minWidth: 22),
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                            color: isMuted ? c.glassStrong : c.accent, borderRadius: BorderRadius.circular(50)),
+                        child: Text(unread > 99 ? '99+' : '$unread',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: isMuted ? c.muted : c.onAccent, fontSize: 12, fontWeight: FontWeight.w800)),
+                      )
+                    else
+                      const SizedBox(height: 20),
                   ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (last != null)
-                    Text(_when(context, last.createdAt),
-                        style: TextStyle(color: unread > 0 ? c.accent : c.muted, fontSize: 11)),
-                  const SizedBox(height: 4),
-                  if (unread > 0)
-                    Container(
-                      constraints: const BoxConstraints(minWidth: 22),
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(50)),
-                      child: Text(unread > 99 ? '99+' : '$unread',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: c.onAccent, fontSize: 12, fontWeight: FontWeight.w800)),
-                    )
-                  else
-                    const SizedBox(height: 20),
-                ],
-              ),
-            ],
+                PopupMenuButton<String>(
+                  padding: EdgeInsets.zero,
+                  icon: Icon(Icons.more_vert, size: 20, color: c.muted),
+                  onSelected: (v) {
+                    if (v == 'mute') controller.toggleMute(ch.id);
+                    if (v == 'icon') _pickIcon(context, ch);
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: 'mute', child: Text(isMuted ? s.t('unmute') : s.t('mute'))),
+                    PopupMenuItem(value: 'icon', child: Text(s.t('channelIcon'))),
+                  ],
+                ),
+              ],
+            ),
           ),
         );
       },

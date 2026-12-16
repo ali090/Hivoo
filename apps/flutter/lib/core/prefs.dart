@@ -13,6 +13,7 @@ class Settings {
   final double fontScale; // 0.85 .. 1.35
   final int bubbleColor; // ARGB, 0 = follow the accent color
   final String bubbleShape; // round | soft | square
+  final bool amoled; // pure black background in dark mode
 
   const Settings({
     this.theme = 'system',
@@ -24,6 +25,7 @@ class Settings {
     this.fontScale = 1.0,
     this.bubbleColor = 0,
     this.bubbleShape = 'round',
+    this.amoled = false,
   });
 
   Settings copyWith({
@@ -36,6 +38,7 @@ class Settings {
     double? fontScale,
     int? bubbleColor,
     String? bubbleShape,
+    bool? amoled,
   }) =>
       Settings(
         theme: theme ?? this.theme,
@@ -47,6 +50,7 @@ class Settings {
         fontScale: fontScale ?? this.fontScale,
         bubbleColor: bubbleColor ?? this.bubbleColor,
         bubbleShape: bubbleShape ?? this.bubbleShape,
+        amoled: amoled ?? this.amoled,
       );
 
   double get bubbleRadius => bubbleShape == 'square' ? 6 : (bubbleShape == 'soft' ? 12 : 20);
@@ -62,11 +66,12 @@ class Settings {
       other.blockAds == blockAds &&
       other.fontScale == fontScale &&
       other.bubbleColor == bubbleColor &&
-      other.bubbleShape == bubbleShape;
+      other.bubbleShape == bubbleShape &&
+      other.amoled == amoled;
 
   @override
   int get hashCode => Object.hash(theme, language, accent, chatBackground, blurSensitive, blockAds,
-      fontScale, bubbleColor, bubbleShape);
+      fontScale, bubbleColor, bubbleShape, amoled);
 }
 
 /// Token + settings only; no messages are cached on disk. Values live in a small string map that is
@@ -96,6 +101,7 @@ class Prefs {
         fontScale: (double.tryParse(_m['fontScale'] ?? '') ?? 1.0).clamp(0.85, 1.35).toDouble(),
         bubbleColor: int.tryParse(_m['bubbleColor'] ?? '') ?? 0,
         bubbleShape: _m['bubbleShape'] ?? 'round',
+        amoled: _m['amoled'] == 'true',
       );
 
   Future<void> saveSettings(Settings s) async {
@@ -108,7 +114,11 @@ class Prefs {
     _put('fontScale', s.fontScale.toString());
     _put('bubbleColor', s.bubbleColor.toString());
     _put('bubbleShape', s.bubbleShape);
+    _put('amoled', s.amoled.toString());
   }
+
+  String? raw(String key) => _m[key];
+  void putRaw(String key, String? value) => _put(key, value);
 
   /// Last-read timestamp per channel ("channelId" -> epoch ms), kept as a small JSON map.
   Map<String, int> loadReads() {

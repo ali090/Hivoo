@@ -1,19 +1,23 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../core/chat_session.dart';
 import '../core/controller.dart';
 import '../core/models.dart';
 import '../core/strings.dart';
+import 'format.dart';
 import 'gif_picker.dart';
 import 'link_preview_card.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-final RegExp _mention = RegExp(r'@([\p{L}\p{N}_]{3,20})', unicode: true);
 final RegExp _mentionTail = RegExp(r'@([\p{L}\p{N}_]*)$', unicode: true);
 
 const int _groupGapMs = 5 * 60 * 1000;
+const double _avatarSlot = 34;
 
 bool _sameDay(int a, int b) {
   final x = DateTime.fromMillisecondsSinceEpoch(a);
@@ -41,6 +45,7 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final _text = TextEditingController();
   final _scroll = ScrollController();
+  final _searchText = TextEditingController();
   ChatMessage? _editing;
   ChatMessage? _reply;
   bool _showGifs = false;
@@ -49,11 +54,34 @@ class _ChatScreenState extends State<ChatScreen> {
   int _newCount = 0;
   int _lastLen = 0;
 
+  // Jumping to a message (quote tap, pin, search, first unread).
+  final Map<String, GlobalKey> _keys = {};
+  String? _flashId;
+  Timer? _flashTimer;
+  List<ChatMessage> _lastVisible = const [];
+
+  // "New messages" line.
+  bool _unreadChecked = false;
+  String? _firstUnreadId;
+
+  // Delete with undo.
+  final Set<String> _hidden = {};
+  final Map<String, Timer> _deleteTimers = {};
+  ChatSession? _session;
+
+  // Search.
+  bool _searching = false;
+  bool _searchBusy = false;
+  List<ChatMessage>? _results;
+
   AppController get _c => widget.controller;
 
   @override
   void initState() {
     super.initState();
+    _session = _c.chat;
+    final shared = _c.takeSharedText();
+    if (shared != null) _text.text = shared;
     _text.addListener(() {
       setState(() {});
       if (_text.text.isNotEmpty && _editing == null) _c.chat?.typing();
@@ -71,14 +99,81 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    // Deletions still waiting out their undo window go through now.
+    final pending = _deleteTimers.entries.toList();
+    for (final e in pending) {
+      e.value.cancel();
+      try {
+        _session?.delete(e.key);
+      } catch (_) {}
+    }
+    _flashTimer?.cancel();
     _text.dispose();
+    _searchText.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
+  GlobalKey _keyFor(String id) => _keys.putIfAbsent(id, () => GlobalKey());
+
   void _toBottom() {
     if (!_scroll.hasClients) return;
     _scroll.animateTo(0, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
+  }
+
+  double? _offsetOf(GlobalKey? key) {
+    final ctx = key?.currentContext;
+    if (ctx == null) return null;
+    final ro = ctx.findRenderObject();
+    if (ro == null || !ro.attached) return null;
+    return RenderAbstractViewport.of(ro).getOffsetToReveal(ro, 0.0).offset;
+  }
+
+  void _flash(String id) {
+    _flashTimer?.cancel();
+    setState(() => _flashId = id);
+    _flashTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) setState(() => _flashId = null);
+    });
+  }
+
+  /// Scrolls to a message that is already loaded, building the list towards it step by step
+  /// (list items are only created when near the screen).
+  Future<void> _jumpTo(String id, {bool flash = true}) async {
+    final msgs = _lastVisible;
+    final idx = msgs.indexWhere((m) => m.id == id);
+    if (idx < 0) return;
+    for (var attempt = 0; attempt < 8; attempt++) {
+      if (!mounted || !_scroll.hasClients) return;
+      final ctx = _keys[id]?.currentContext;
+      if (ctx != null) {
+        await Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+          alignment: 0.35,
+        );
+        if (flash && mounted) _flash(id);
+        return;
+      }
+      final target = msgs.length - 1 - idx; // distance from the newest message
+      double? ref;
+      var refDist = 0;
+      for (var d = 1; d < msgs.length && ref == null; d++) {
+        for (final j in [idx - d, idx + d]) {
+          if (j < 0 || j >= msgs.length) continue;
+          final off = _offsetOf(_keys[msgs[j].id]);
+          if (off != null) {
+            ref = off;
+            refDist = msgs.length - 1 - j;
+            break;
+          }
+        }
+      }
+      final est = ref != null ? ref + (target - refDist) * 72.0 : target * 72.0;
+      _scroll.jumpTo(est.clamp(0.0, _scroll.position.maxScrollExtent).toDouble());
+      await WidgetsBinding.instance.endOfFrame;
+    }
   }
 
   /// Counts messages from others that arrive while the list is scrolled up.
@@ -111,12 +206,36 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  void _softDelete(ChatSession session, ChatMessage m) {
+    final s = context.s;
+    setState(() => _hidden.add(m.id));
+    _deleteTimers[m.id]?.cancel();
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(SnackBar(
+      duration: const Duration(seconds: 5),
+      content: Text(s.t('messageDeleted')),
+      action: SnackBarAction(
+        label: s.t('undo'),
+        onPressed: () {
+          _deleteTimers.remove(m.id)?.cancel();
+          if (mounted) setState(() => _hidden.remove(m.id));
+        },
+      ),
+    ));
+    _deleteTimers[m.id] = Timer(const Duration(seconds: 5), () {
+      _deleteTimers.remove(m.id);
+      if (!session.delete(m.id) && mounted) setState(() => _hidden.remove(m.id));
+    });
+  }
+
   void _actions(ChatSession session, ChatMessage m) {
     if (m.pending) return;
     final c = context.c;
     final s = context.s;
     final mine = m.userId == _c.session?.userId;
-    final canDelete = mine || canModerate(_c.myRole);
+    final moderator = canModerate(_c.myRole);
+    final canDelete = mine || moderator;
     showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
@@ -143,6 +262,9 @@ class _ChatScreenState extends State<ChatScreen> {
               const SizedBox(height: 6),
               _action(ctx, s.t('reply'), c.text, () => _startReply(m)),
               _action(ctx, s.t('copy'), c.text, () => Clipboard.setData(ClipboardData(text: m.content))),
+              if (moderator)
+                _action(ctx, m.pinnedAt == null ? s.t('pin') : s.t('unpin'), c.text,
+                    () => session.pin(m.id, m.pinnedAt == null)),
               if (mine)
                 _action(ctx, s.t('edit'), c.text, () {
                   setState(() {
@@ -151,7 +273,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     _text.text = m.content;
                   });
                 }),
-              if (canDelete) _action(ctx, s.t('delete'), c.danger, () => session.delete(m.id)),
+              if (canDelete) _action(ctx, s.t('delete'), c.danger, () => _softDelete(session, m)),
             ],
           ),
         ),
@@ -181,21 +303,131 @@ class _ChatScreenState extends State<ChatScreen> {
     return s.t('typingMany');
   }
 
+  // ---- search ----
+
+  void _toggleSearch() {
+    setState(() {
+      _searching = !_searching;
+      _results = null;
+      _searchBusy = false;
+      _searchText.clear();
+    });
+  }
+
+  Future<void> _runSearch() async {
+    final q = _searchText.text.trim();
+    if (q.isEmpty) return;
+    setState(() => _searchBusy = true);
+    List<ChatMessage> found = const [];
+    try {
+      found = await _c.searchMessages(widget.channel.id, q);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.s.error('network'))));
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _results = found;
+      _searchBusy = false;
+    });
+  }
+
+  void _openResult(ChatMessage r) {
+    if (_lastVisible.any((m) => m.id == r.id)) {
+      setState(() {
+        _searching = false;
+        _results = null;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _jumpTo(r.id));
+      return;
+    }
+    final c = context.c;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: c.dark ? const Color(0xFF0A1C1A) : Colors.white,
+        title: Text(r.username, style: TextStyle(color: c.accent, fontSize: 16)),
+        content: SingleChildScrollView(child: Text(r.content, style: TextStyle(color: c.text))),
+        actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(context.s.t('close')))],
+      ),
+    );
+  }
+
+  Widget _searchResults(HivvoColors c, Strings s) {
+    if (_searchBusy) return const Center(child: CircularProgressIndicator());
+    final results = _results;
+    if (results == null) return const SizedBox.shrink();
+    return Container(
+      color: c.dark ? const Color(0xF2040F0E) : const Color(0xF2F4F8F8),
+      child: results.isEmpty
+          ? Center(child: Text(s.t('noResults'), style: TextStyle(color: c.muted)))
+          : ListView.separated(
+              padding: const EdgeInsets.all(10),
+              itemCount: results.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 6),
+              itemBuilder: (context, i) {
+                final r = results[i];
+                final time = TimeOfDay.fromDateTime(DateTime.fromMillisecondsSinceEpoch(r.createdAt)).format(context);
+                return Glass(
+                  onTap: () => _openResult(r),
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(r.username, style: TextStyle(color: c.accent, fontWeight: FontWeight.w700, fontSize: 13)),
+                          const Spacer(),
+                          Text('${_dayLabel(context, r.createdAt)} $time',
+                              style: TextStyle(color: c.muted, fontSize: 11)),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(r.content,
+                          maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.text, fontSize: 14)),
+                    ],
+                  ),
+                );
+              },
+            ),
+    );
+  }
+
+  // ---- list ----
+
+  Widget _newDivider(HivvoColors c, Strings s) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(child: Divider(color: c.accent.withOpacity(0.5), height: 1)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Text(s.t('newMessagesLine'),
+                  style: TextStyle(color: c.accent, fontSize: 12, fontWeight: FontWeight.w700)),
+            ),
+            Expanded(child: Divider(color: c.accent.withOpacity(0.5), height: 1)),
+          ],
+        ),
+      );
+
   Widget _list(ChatSession session, List<ChatMessage> messages, String? myId, HivvoColors c, Strings s) {
     if (!session.loaded) return const ChatSkeleton();
     if (messages.isEmpty) {
       return Center(child: Text(s.t('noMessages'), style: TextStyle(color: c.muted)));
     }
     final me = _c.session;
+    final lastMine = messages.lastIndexWhere((m) => m.userId == myId && !m.pending);
     return ListView.builder(
       controller: _scroll,
       reverse: true,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       itemCount: messages.length,
       itemBuilder: (context, i) {
-        final m = messages[messages.length - 1 - i];
-        final older = i + 1 < messages.length ? messages[messages.length - 2 - i] : null;
-        final newer = i > 0 ? messages[messages.length - i] : null;
+        final index = messages.length - 1 - i;
+        final m = messages[index];
+        final older = index > 0 ? messages[index - 1] : null;
+        final newer = index < messages.length - 1 ? messages[index + 1] : null;
         final mine = m.userId == myId;
 
         final firstInGroup = older == null ||
@@ -217,9 +449,25 @@ class _ChatScreenState extends State<ChatScreen> {
           myId: myId ?? '',
           showName: firstInGroup && !mine,
           tail: lastInGroup,
+          highlight: _flashId == m.id,
           onReact: (e) => session.react(m.id, e),
           onLongPress: () => _actions(session, m),
+          onReplyTap: (id) => _jumpTo(id),
         );
+
+        if (!mine) {
+          bubble = Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              SizedBox(
+                width: _avatarSlot,
+                child: lastInGroup ? HexAvatar(m.username, size: 28) : null,
+              ),
+              const SizedBox(width: 4),
+              Flexible(child: bubble),
+            ],
+          );
+        }
 
         if (!m.pending) {
           bubble = Dismissible(
@@ -252,24 +500,152 @@ class _ChatScreenState extends State<ChatScreen> {
         final recent = DateTime.now().millisecondsSinceEpoch - m.createdAt < 2500;
         if (!mine && recent) bubble = _Appear(key: ValueKey('appear-${m.id}'), child: bubble);
 
-        return Column(
-          children: [
-            if (showDate)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  decoration: BoxDecoration(color: c.glassStrong, borderRadius: BorderRadius.circular(50)),
-                  child: Text(_dayLabel(context, m.createdAt), style: TextStyle(color: c.muted, fontSize: 12)),
+        String seen = '';
+        if (index == lastMine) {
+          final names = session.reads.values
+              .where((r) => r.userId != myId && r.upTo >= m.createdAt)
+              .map((r) => r.username)
+              .toList();
+          if (names.isNotEmpty) {
+            seen = '${s.t('seenBy')} ${names.take(3).join('، ')}${names.length > 3 ? ' +${names.length - 3}' : ''}';
+          }
+        }
+
+        return KeyedSubtree(
+          key: _keyFor(m.id),
+          child: Column(
+            children: [
+              if (showDate)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    decoration: BoxDecoration(color: c.glassStrong, borderRadius: BorderRadius.circular(50)),
+                    child: Text(_dayLabel(context, m.createdAt), style: TextStyle(color: c.muted, fontSize: 12)),
+                  ),
                 ),
+              if (m.id == _firstUnreadId) _newDivider(c, s),
+              Padding(
+                padding: EdgeInsets.only(top: firstInGroup && !showDate ? 6 : 1.5, bottom: 1.5),
+                child: bubble,
               ),
-            Padding(
-              padding: EdgeInsets.only(top: firstInGroup && !showDate ? 6 : 1.5, bottom: 1.5),
-              child: bubble,
-            ),
-          ],
+              if (seen.isNotEmpty)
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 6, bottom: 2),
+                    child: Text(seen, style: TextStyle(color: c.muted, fontSize: 11)),
+                  ),
+                ),
+            ],
+          ),
         );
       },
+    );
+  }
+
+  Widget _header(ChatSession session, HivvoColors c, Strings s) {
+    if (_searching) {
+      return Container(
+        color: c.glass,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        child: Row(
+          children: [
+            IconButton(onPressed: _toggleSearch, icon: Icon(Icons.close, color: c.text)),
+            Expanded(
+              child: TextField(
+                controller: _searchText,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => _runSearch(),
+                style: TextStyle(color: c.text),
+                cursorColor: c.accent,
+                decoration: InputDecoration(
+                  hintText: s.t('searchHint'),
+                  hintStyle: TextStyle(color: c.muted),
+                  border: InputBorder.none,
+                ),
+              ),
+            ),
+            IconButton(onPressed: _runSearch, icon: Icon(Icons.search, color: c.accent)),
+          ],
+        ),
+      );
+    }
+    return Container(
+      color: c.glass,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: _c.back,
+            icon: Icon(Icons.arrow_back, color: c.text),
+            tooltip: s.t('back'),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('# ${widget.channel.name}',
+                    maxLines: 1, style: TextStyle(color: c.text, fontWeight: FontWeight.w800)),
+                Text('${session.online} ${s.t('online')}', style: TextStyle(color: c.muted, fontSize: 12)),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: _toggleSearch,
+            icon: Icon(Icons.search, color: c.text),
+            tooltip: s.t('search'),
+          ),
+          IconButton(
+            onPressed: _c.openMembers,
+            icon: Icon(Icons.person, color: c.text),
+            tooltip: s.t('members'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pinBanner(ChatSession session, List<ChatMessage> messages, HivvoColors c, Strings s) {
+    final pinned = messages.where((m) => m.pinnedAt != null).toList()
+      ..sort((a, b) => a.pinnedAt!.compareTo(b.pinnedAt!));
+    if (pinned.isEmpty) return const SizedBox.shrink();
+    final m = pinned.last;
+    return InkWell(
+      onTap: () => _jumpTo(m.id),
+      child: Container(
+        width: double.infinity,
+        color: c.glassStrong,
+        padding: const EdgeInsetsDirectional.only(start: 12, end: 4, top: 4, bottom: 4),
+        child: Row(
+          children: [
+            Icon(Icons.push_pin, size: 16, color: c.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${s.t('pinned')} · ${m.username}',
+                      style: TextStyle(color: c.accent, fontSize: 11, fontWeight: FontWeight.w700)),
+                  Text(
+                    gifUrlRegex.hasMatch(m.content.trim()) ? s.t('gifWord') : m.content.replaceAll('\n', ' '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: c.text, fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+            if (canModerate(_c.myRole))
+              IconButton(
+                onPressed: () => session.pin(m.id, false),
+                icon: Icon(Icons.close, size: 18, color: c.muted),
+                tooltip: s.t('unpin'),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -286,9 +662,25 @@ class _ChatScreenState extends State<ChatScreen> {
         child: ListenableBuilder(
           listenable: session,
           builder: (context, _) {
-            final messages = session.messages;
+            final messages = session.messages.where((m) => !_hidden.contains(m.id)).toList();
+            _lastVisible = messages;
             final me = _c.session;
             _trackNew(messages, me?.userId);
+
+            if (!_unreadChecked && session.loaded) {
+              _unreadChecked = true;
+              final prev = _c.openedPrevRead;
+              if (prev > 0 && widget.channel.unread > 0) {
+                final first = messages.where((m) => m.userId != me?.userId && m.createdAt > prev).firstOrNull;
+                if (first != null) {
+                  _firstUnreadId = first.id;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _jumpTo(first.id, flash: false);
+                  });
+                }
+              }
+            }
+
             final tail = _mentionTail.firstMatch(_text.text);
             final candidates = tail == null
                 ? const <Member>[]
@@ -302,36 +694,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
             return Column(
               children: [
-                Container(
-                  color: c.glass,
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        onPressed: _c.back,
-                        icon: Icon(Icons.arrow_back, color: c.text),
-                        tooltip: s.t('back'),
-                      ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('# ${widget.channel.name}',
-                                maxLines: 1,
-                                style: TextStyle(color: c.text, fontWeight: FontWeight.w800)),
-                            Text('${session.online} ${s.t('online')}',
-                                style: TextStyle(color: c.muted, fontSize: 12)),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: _c.openMembers,
-                        icon: Icon(Icons.person, color: c.text),
-                        tooltip: s.t('members'),
-                      ),
-                    ],
-                  ),
-                ),
+                _header(session, c, s),
                 AnimatedSize(
                   duration: const Duration(milliseconds: 180),
                   child: session.status != SocketStatus.open
@@ -353,6 +716,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     padding: const EdgeInsets.all(6),
                     child: Text(s.error(session.error!), style: TextStyle(color: c.danger, fontSize: 12)),
                   ),
+                _pinBanner(session, messages, c, s),
                 Expanded(
                   child: Stack(
                     children: [
@@ -395,6 +759,8 @@ class _ChatScreenState extends State<ChatScreen> {
                           ),
                         ),
                       ),
+                      if (_searching && (_searchBusy || _results != null))
+                        Positioned.fill(child: _searchResults(c, s)),
                     ],
                   ),
                 ),
@@ -572,6 +938,21 @@ class _Appear extends StatelessWidget {
       );
 }
 
+/// Small "pop" when a reaction chip first appears.
+class _Pop extends StatelessWidget {
+  const _Pop({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0.5, end: 1),
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutBack,
+        builder: (context, v, child) => Transform.scale(scale: v, child: child),
+        child: child,
+      );
+}
+
 class _Bubble extends StatelessWidget {
   const _Bubble({
     super.key,
@@ -582,8 +963,10 @@ class _Bubble extends StatelessWidget {
     required this.myId,
     required this.showName,
     required this.tail,
+    required this.highlight,
     required this.onReact,
     required this.onLongPress,
+    required this.onReplyTap,
   });
 
   final AppController controller;
@@ -593,27 +976,10 @@ class _Bubble extends StatelessWidget {
   final String myId;
   final bool showName;
   final bool tail;
+  final bool highlight;
   final ValueChanged<String> onReact;
   final VoidCallback onLongPress;
-
-  List<InlineSpan> _spans(String text, Color mentionColor) {
-    final spans = <InlineSpan>[];
-    var last = 0;
-    for (final m in _mention.allMatches(text)) {
-      if (m.start > last) spans.add(TextSpan(text: text.substring(last, m.start)));
-      spans.add(TextSpan(
-        text: m.group(0),
-        style: TextStyle(
-          color: mentionColor,
-          fontWeight: FontWeight.w700,
-          decoration: mine ? TextDecoration.underline : TextDecoration.none,
-        ),
-      ));
-      last = m.end;
-    }
-    if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
-    return spans;
-  }
+  final ValueChanged<String> onReplyTap;
 
   @override
   Widget build(BuildContext context) {
@@ -622,7 +988,11 @@ class _Bubble extends StatelessWidget {
     final st = context.settings;
     final base = st.bubbleColor == 0 ? c.accent : Color(st.bubbleColor);
     final onBase = base.computeLuminance() > 0.38 ? const Color(0xFF05201E) : Colors.white;
-    final textColor = mine ? onBase : c.text;
+    final trimmed = message.content.trim();
+    final isGif = gifUrlRegex.hasMatch(trimmed);
+    final reply = message.replyTo;
+    final bigEmoji = !isGif && reply == null && isEmojiOnly(trimmed);
+    final textColor = bigEmoji ? c.text : (mine ? onBase : c.text);
     final r = Radius.circular(st.bubbleRadius);
     final small = Radius.circular(st.bubbleRadius > 8 ? 4 : 2);
     final radius = BorderRadiusDirectional.only(
@@ -631,28 +1001,33 @@ class _Bubble extends StatelessWidget {
       bottomStart: mine || !tail ? r : small,
       bottomEnd: mine && tail ? small : r,
     );
-    final trimmed = message.content.trim();
-    final isGif = gifUrlRegex.hasMatch(trimmed);
     final time = TimeOfDay.fromDateTime(DateTime.fromMillisecondsSinceEpoch(message.createdAt)).format(context);
     final reactions = message.reactions.entries.where((e) => e.value.isNotEmpty).toList();
-    final reply = message.replyTo;
 
     return Align(
       alignment: mine ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
       child: GestureDetector(
         onLongPress: onLongPress,
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 300),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 300),
+          constraints: const BoxConstraints(maxWidth: 290),
+          padding: EdgeInsets.symmetric(horizontal: bigEmoji ? 6 : 12, vertical: bigEmoji ? 2 : 8),
           decoration: BoxDecoration(
             borderRadius: radius,
-            gradient: LinearGradient(
-              colors: mine ? [base, base.withOpacity(0.78)] : [c.bubbleOther, c.bubbleOther],
-            ),
-            border: Border.all(
-              color: (mentionsMe && !mine) ? c.accent : c.border,
-              width: (mentionsMe && !mine) ? 1.5 : 1,
-            ),
+            gradient: bigEmoji
+                ? null
+                : LinearGradient(
+                    colors: mine ? [base, base.withOpacity(0.78)] : [c.bubbleOther, c.bubbleOther],
+                  ),
+            border: bigEmoji
+                ? null
+                : Border.all(
+                    color: (mentionsMe && !mine) ? c.accent : c.border,
+                    width: (mentionsMe && !mine) ? 1.5 : 1,
+                  ),
+            boxShadow: highlight
+                ? [BoxShadow(color: c.accent.withOpacity(0.65), blurRadius: 18, spreadRadius: 2)]
+                : const [],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -664,42 +1039,45 @@ class _Bubble extends StatelessWidget {
               if (reply != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4, top: 2),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      color: Colors.black.withOpacity(mine ? 0.14 : 0.10),
-                      child: IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Container(width: 3, color: mine ? onBase : c.accent),
-                            Flexible(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    if (!reply.deleted)
-                                      Text(reply.username,
-                                          style: TextStyle(
-                                              color: mine ? onBase : c.accent,
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 12)),
-                                    Text(
-                                      reply.deleted
-                                          ? s.t('originalDeleted')
-                                          : (gifUrlRegex.hasMatch(reply.content.trim())
-                                              ? s.t('gifWord')
-                                              : reply.content),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(color: textColor.withOpacity(0.8), fontSize: 12),
-                                    ),
-                                  ],
+                  child: GestureDetector(
+                    onTap: reply.deleted ? null : () => onReplyTap(reply.id),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        color: Colors.black.withOpacity(mine ? 0.14 : 0.10),
+                        child: IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Container(width: 3, color: mine ? onBase : c.accent),
+                              Flexible(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      if (!reply.deleted)
+                                        Text(reply.username,
+                                            style: TextStyle(
+                                                color: mine ? onBase : c.accent,
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 12)),
+                                      Text(
+                                        reply.deleted
+                                            ? s.t('originalDeleted')
+                                            : (gifUrlRegex.hasMatch(reply.content.trim())
+                                                ? s.t('gifWord')
+                                                : reply.content),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(color: textColor.withOpacity(0.8), fontSize: 12),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -716,9 +1094,19 @@ class _Bubble extends StatelessWidget {
                     ),
                   ),
                 )
+              else if (bigEmoji)
+                Text(trimmed, style: const TextStyle(fontSize: 46, height: 1.15))
               else ...[
                 Text.rich(
-                  TextSpan(style: TextStyle(color: textColor), children: _spans(message.content, mine ? onBase : c.accent)),
+                  TextSpan(
+                    style: TextStyle(color: textColor),
+                    children: formatSpans(
+                      message.content,
+                      mentionColor: mine ? onBase : c.accent,
+                      underlineMention: mine,
+                      codeBackground: Colors.black.withOpacity(mine ? 0.22 : 0.14),
+                    ),
+                  ),
                 ),
                 LinkPreviewCard(
                   key: ValueKey('preview-${message.id}-${message.content.hashCode}'),
@@ -730,17 +1118,22 @@ class _Bubble extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (message.pinnedAt != null)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 4),
+                      child: Icon(Icons.push_pin, size: 11, color: c.accent),
+                    ),
                   if (message.editedAt != null)
                     Padding(
                       padding: const EdgeInsetsDirectional.only(end: 6),
-                      child: Text(s.t('edited'), style: TextStyle(color: textColor.withOpacity(0.6), fontSize: 11)),
+                      child: Text(s.t('edited'), style: TextStyle(color: c.muted, fontSize: 11)),
                     ),
-                  Text(time, style: TextStyle(color: textColor.withOpacity(0.6), fontSize: 11)),
+                  Text(time, style: TextStyle(color: bigEmoji ? c.muted : textColor.withOpacity(0.6), fontSize: 11)),
                   if (mine)
                     Padding(
                       padding: const EdgeInsetsDirectional.only(start: 4),
                       child: Icon(message.pending ? Icons.access_time : Icons.done,
-                          size: 13, color: textColor.withOpacity(0.7)),
+                          size: 13, color: bigEmoji ? c.muted : textColor.withOpacity(0.7)),
                     ),
                 ],
               ),
@@ -752,20 +1145,35 @@ class _Bubble extends StatelessWidget {
                     runSpacing: 4,
                     children: [
                       for (final e in reactions)
-                        InkWell(
-                          onTap: () => onReact(e.key),
-                          borderRadius: BorderRadius.circular(50),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: e.value.contains(myId)
-                                  ? c.accent.withOpacity(0.35)
-                                  : Colors.black.withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(50),
-                              border: Border.all(color: e.value.contains(myId) ? c.accent : Colors.transparent),
+                        _Pop(
+                          key: ValueKey('react-${message.id}-${e.key}'),
+                          child: InkWell(
+                            onTap: () => onReact(e.key),
+                            borderRadius: BorderRadius.circular(50),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: e.value.contains(myId)
+                                    ? c.accent.withOpacity(0.35)
+                                    : Colors.black.withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(50),
+                                border: Border.all(color: e.value.contains(myId) ? c.accent : Colors.transparent),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(e.key, style: const TextStyle(fontSize: 13)),
+                                  const SizedBox(width: 4),
+                                  AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 220),
+                                    transitionBuilder: (child, anim) => ScaleTransition(scale: anim, child: child),
+                                    child: Text('${e.value.length}',
+                                        key: ValueKey(e.value.length),
+                                        style: TextStyle(fontSize: 12, color: bigEmoji ? c.text : textColor)),
+                                  ),
+                                ],
+                              ),
                             ),
-                            child: Text('${e.key} ${e.value.length}',
-                                style: TextStyle(fontSize: 12, color: textColor)),
                           ),
                         ),
                     ],

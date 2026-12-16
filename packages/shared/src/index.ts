@@ -36,6 +36,13 @@ export interface ReplyRef {
   deleted: boolean;
 }
 
+/** How far a member has read a channel (timestamp of the newest message they saw). */
+export interface ReadMark {
+  userId: string;
+  username: string;
+  upTo: number;
+}
+
 export interface ChatMessage {
   id: string;
   userId: string;
@@ -46,6 +53,8 @@ export interface ChatMessage {
   editedAt: number | null;
   /** Usernames mentioned with @name inside the message. */
   mentions: string[];
+  /** When the message was pinned (null = not pinned). */
+  pinnedAt?: number | null;
   /** Set when this message is a reply to another one. */
   replyTo?: ReplyRef | null;
   /** emoji -> ids of the users who reacted with it */
@@ -56,13 +65,16 @@ export interface ChatMessage {
 export type ClientEvent =
   | { type: "send"; content: string; imageUrl?: string | null; replyTo?: string | null }
   | { type: "typing" }
+  | { type: "read"; upTo: number }
+  | { type: "pin"; id: string; pinned: boolean }
   | { type: "edit"; id: string; content: string }
   | { type: "delete"; id: string }
   | { type: "react"; id: string; emoji: string };
 
 /** Events the channel Durable Object sends to clients. */
 export type ServerEvent =
-  | { type: "history"; messages: ChatMessage[] }
+  | { type: "history"; messages: ChatMessage[]; reads?: ReadMark[] }
+  | { type: "read"; userId: string; username: string; upTo: number }
   | { type: "message"; message: ChatMessage }
   | { type: "edited"; message: ChatMessage }
   | { type: "deleted"; id: string }

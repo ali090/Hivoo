@@ -185,6 +185,21 @@ app.post("/api/auth/logout", requireAuth, async (c) => {
 
 app.get("/api/me", requireAuth, (c) => c.json({ user: c.get("user") }));
 
+app.patch("/api/me", requireAuth, async (c) => {
+  const body = await readJson<{ username: string }>(c.req.raw);
+  const username = typeof body?.username === "string" ? body.username.trim() : "";
+  if (!USERNAME_PATTERN.test(username)) return c.json({ error: "invalid_username" }, 400);
+
+  const me = c.get("user");
+  const taken = await c.env.DB.prepare("SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id != ?")
+    .bind(username, me.id)
+    .first();
+  if (taken) return c.json({ error: "username_taken" }, 409);
+
+  await c.env.DB.prepare("UPDATE users SET username = ? WHERE id = ?").bind(username, me.id).run();
+  return c.json({ user: { id: me.id, username } });
+});
+
 // ---- servers (communities) -----------------------------------------------
 
 app.get("/api/servers", requireAuth, async (c) => {
@@ -300,7 +315,7 @@ app.get("/api/servers/:id/members", requireAuth, async (c) => {
   if (!(await roleIn(c.env.DB, serverId, c.get("user").id))) return c.json({ error: "forbidden" }, 403);
 
   const { results } = await c.env.DB.prepare(
-    `SELECT u.id AS userId, u.username AS username, m.role AS role
+    `SELECT u.id AS userId, u.username AS username, m.role AS role, m.joined_at AS joinedAt
        FROM members m JOIN users u ON u.id = m.user_id
       WHERE m.server_id = ?
       ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'moderator' THEN 1 ELSE 2 END, u.username`,
@@ -502,6 +517,18 @@ app.get("/api/channels/:id/ws", async (c) => {
   headers.set("x-hivvo-role", role);
 
   return c.env.CHANNEL.getByName(channelId).fetch(new Request(c.req.raw, { headers }));
+});
+
+app.get("/api/channels/:id/search", requireAuth, async (c) => {
+  const channelId = c.req.param("id");
+  const channel = await c.env.DB.prepare("SELECT server_id FROM channels WHERE id = ?")
+    .bind(channelId)
+    .first<{ server_id: string }>();
+  if (!channel) return c.json({ error: "not_found" }, 404);
+  if (!(await roleIn(c.env.DB, channel.server_id, c.get("user").id))) return c.json({ error: "forbidden" }, 403);
+
+  const messages = await c.env.CHANNEL.getByName(channelId).search(c.req.query("q") ?? "");
+  return c.json({ messages });
 });
 
 // ---- fallbacks -----------------------------------------------------------

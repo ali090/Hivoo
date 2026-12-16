@@ -142,6 +142,9 @@ class SettingsScreen extends StatelessWidget {
                     st.chatBackground,
                     (v) => controller.updateSettings(st.copyWith(chatBackground: v)),
                   ),
+                  const SizedBox(height: 8),
+                  toggle(s.t('amoledLabel'), s.t('amoledHint'), st.amoled,
+                      (v) => controller.updateSettings(st.copyWith(amoled: v))),
                   section(s.t('chatSection')),
                   Glass(
                     padding: const EdgeInsets.all(12),

@@ -9,6 +9,52 @@ class MembersScreen extends StatelessWidget {
   const MembersScreen({super.key, required this.controller});
   final AppController controller;
 
+  void _showProfile(BuildContext context, Member m, bool isMe, String roleText) {
+    final c = context.c;
+    final s = context.s;
+    final joined = m.joinedAt > 0 ? DateTime.fromMillisecondsSinceEpoch(m.joinedAt) : null;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: c.dark ? const Color(0xFF0A1C1A) : Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              HexAvatar(m.username, size: 84),
+              const SizedBox(height: 12),
+              Text(m.username, style: TextStyle(color: c.text, fontSize: 22, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text(roleText, style: TextStyle(color: m.role == Roles.member ? c.muted : c.accent)),
+              if (joined != null) ...[
+                const SizedBox(height: 10),
+                Text('${s.t('joinedOn')} ${joined.day}/${joined.month}/${joined.year}',
+                    style: TextStyle(color: c.muted, fontSize: 13)),
+              ],
+              if (isMe) ...[
+                const SizedBox(height: 16),
+                PrimaryButton(s.t('changeName'), () {
+                  Navigator.of(ctx).pop();
+                  showInputDialog(
+                    context,
+                    title: s.t('changeName'),
+                    label: s.t('username'),
+                    confirm: s.t('save'),
+                    hint: m.username,
+                    maxLength: 20,
+                    submit: controller.renameMe,
+                  );
+                }),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.c;
@@ -51,6 +97,7 @@ class MembersScreen extends StatelessWidget {
                       ((myRole == Roles.owner && m.role != Roles.owner) ||
                           (myRole == Roles.moderator && m.role == Roles.member));
                   return Glass(
+                    onTap: () => _showProfile(context, m, isMe, roleLabel(m.role)),
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     child: Row(
                       children: [

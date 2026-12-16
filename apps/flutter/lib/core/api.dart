@@ -110,6 +110,16 @@ class HivvoApi {
     await _send('DELETE', '/api/servers/$serverId/members/$userId');
   }
 
+  Future<String> renameMe(String username) async {
+    final m = _map(await _send('PATCH', '/api/me', body: {'username': username}));
+    return _map(m['user'])['username'] as String;
+  }
+
+  Future<List<ChatMessage>> searchMessages(String channelId, String query) async {
+    final m = _map(await _send('GET', '/api/channels/$channelId/search?q=${Uri.encodeQueryComponent(query)}'));
+    return _list(m['messages']).map((e) => ChatMessage.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
   Future<GifPage> gifs(String query, int offset) async {
     final q = Uri.encodeQueryComponent(query);
     final m = _map(await _send('GET', '/api/gifs?q=$q&offset=$offset'));

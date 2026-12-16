@@ -25,6 +25,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Share menu: text and links shared from other apps -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
             <!-- Invite links: https://<site>/join/CODE (unverified, so the user may need to enable
                  "Open supported links" for Hivvo in system settings) and hivvo://join/CODE -->
             <intent-filter>

@@ -6,6 +6,7 @@ import {
   extractMentions,
   type ChatMessage,
   type ClientEvent,
+  type ReadMark,
   type ReplyRef,
   type Role,
   type ServerEvent,
@@ -26,6 +27,7 @@ interface MessageRow extends Record<string, SqlStorageValue> {
   created_at: number;
   edited_at: number | null;
   reply_to: string | null;
+  pinned_at: number | null;
 }
 
 interface ReactionRow extends Record<string, SqlStorageValue> {
@@ -65,6 +67,14 @@ export class ChannelRoom extends DurableObject<Env> {
       if (!cols.some((col) => col.name === "reply_to")) {
         sql.exec("ALTER TABLE messages ADD COLUMN reply_to TEXT");
       }
+      if (!cols.some((col) => col.name === "pinned_at")) {
+        sql.exec("ALTER TABLE messages ADD COLUMN pinned_at INTEGER");
+      }
+      sql.exec(`CREATE TABLE IF NOT EXISTS reads (
+        user_id  TEXT PRIMARY KEY,
+        username TEXT NOT NULL,
+        up_to    INTEGER NOT NULL
+      )`);
     });
   }
 
@@ -87,7 +97,11 @@ export class ChannelRoom extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ userId, username, role } satisfies Attachment);
 
-    this.send(server, { type: "history", messages: this.loadMessages(LIMITS.historySize) });
+    this.send(server, {
+      type: "history",
+      messages: this.loadMessages(LIMITS.historySize),
+      reads: this.loadReads(),
+    });
     this.broadcastPresence();
 
     return new Response(null, { status: 101, webSocket: client });
@@ -114,6 +128,10 @@ export class ChannelRoom extends DurableObject<Env> {
         return this.handleSend(ws, who, event.content, event.imageUrl ?? null, event.replyTo ?? null);
       case "typing":
         return this.handleTyping(ws, who);
+      case "read":
+        return this.handleRead(who, event.upTo);
+      case "pin":
+        return this.handlePin(ws, who, event.id, event.pinned);
       case "edit":
         return this.handleEdit(ws, who, event.id, event.content);
       case "delete":
@@ -174,6 +192,55 @@ export class ChannelRoom extends DurableObject<Env> {
         : null,
       unread,
     };
+  }
+
+  /** Messages containing [query] (case-insensitive), newest first. */
+  async search(query: string): Promise<ChatMessage[]> {
+    const q = query.trim().slice(0, 100);
+    if (!q) return [];
+    const escaped = q.replace(/[\\%_]/g, (ch) => "\\" + ch);
+    const rows = this.ctx.storage.sql
+      .exec<MessageRow>(
+        "SELECT * FROM messages WHERE content LIKE ? ESCAPE '\\' ORDER BY created_at DESC, rowid DESC LIMIT 30",
+        `%${escaped}%`,
+      )
+      .toArray();
+    return rows.map((row) => this.toMessage(row, {}));
+  }
+
+  private loadReads(): ReadMark[] {
+    return this.ctx.storage.sql
+      .exec<{ user_id: string; username: string; up_to: number }>("SELECT user_id, username, up_to FROM reads")
+      .toArray()
+      .map((r) => ({ userId: r.user_id, username: r.username, upTo: r.up_to }));
+  }
+
+  private handleRead(who: Attachment, rawUpTo: unknown) {
+    const upTo = typeof rawUpTo === "number" && Number.isFinite(rawUpTo) ? Math.floor(rawUpTo) : 0;
+    if (upTo <= 0) return;
+    const sql = this.ctx.storage.sql;
+    const current = sql
+      .exec<{ up_to: number }>("SELECT up_to FROM reads WHERE user_id = ?", who.userId)
+      .toArray()[0];
+    if (current && current.up_to >= upTo) return;
+    sql.exec(
+      `INSERT INTO reads (user_id, username, up_to) VALUES (?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET up_to = excluded.up_to, username = excluded.username`,
+      who.userId,
+      who.username,
+      upTo,
+    );
+    this.broadcast({ type: "read", userId: who.userId, username: who.username, upTo });
+  }
+
+  private handlePin(ws: WebSocket, who: Attachment, id: unknown, pinned: unknown) {
+    if (who.role !== "owner" && who.role !== "moderator") {
+      return this.send(ws, { type: "error", error: "forbidden" });
+    }
+    if (typeof id !== "string" || !this.rowFor(id)) return this.send(ws, { type: "error", error: "not_found" });
+    this.ctx.storage.sql.exec("UPDATE messages SET pinned_at = ? WHERE id = ?", pinned ? Date.now() : null, id);
+    const message = this.getMessage(id);
+    if (message) this.broadcast({ type: "edited", message });
   }
 
   private handleTyping(ws: WebSocket, who: Attachment) {
@@ -377,6 +444,7 @@ export class ChannelRoom extends DurableObject<Env> {
       editedAt: row.edited_at,
       mentions: extractMentions(row.content),
       replyTo: this.replyRef(row.reply_to),
+      pinnedAt: row.pinned_at ?? null,
       reactions,
     };
   }

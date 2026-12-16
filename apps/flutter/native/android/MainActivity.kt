@@ -17,6 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var initialInvite: String? = null
+    private var initialShare: String? = null
     private var playerActive = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -28,6 +29,10 @@ class MainActivity : FlutterActivity() {
                 "initialInvite" -> {
                     result.success(initialInvite)
                     initialInvite = null
+                }
+                "initialShare" -> {
+                    result.success(initialShare)
+                    initialShare = null
                 }
                 "setPlayerActive" -> {
                     playerActive = call.arguments == true
@@ -82,12 +87,22 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         initialInvite = inviteCode(intent)
+        initialShare = sharedText(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val code = inviteCode(intent)
         if (code != null) channel?.invokeMethod("invite", code)
+        val shared = sharedText(intent)
+        if (shared != null) channel?.invokeMethod("share", shared)
+    }
+
+    /** Text sent to Hivvo from another app's Share menu. */
+    private fun sharedText(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        if (intent.type?.startsWith("text/") != true) return null
+        return intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
     }
 
     private fun prefs() = getSharedPreferences("hivvo", MODE_PRIVATE)

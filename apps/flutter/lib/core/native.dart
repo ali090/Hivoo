@@ -13,6 +13,9 @@ class Native {
   /// Called with the invite code when a `/join/CODE` or `hivvo://join/CODE` link opens the app.
   static void Function(String code)? onInvite;
 
+  /// Called with text shared to Hivvo from another app (Share menu).
+  static void Function(String text)? onShare;
+
   /// Called when the activity enters/leaves picture-in-picture.
   static void Function(bool inPip)? onPip;
 
@@ -23,6 +26,10 @@ class Native {
         case 'invite':
           final code = call.arguments as String?;
           if (code != null) onInvite?.call(code);
+          break;
+        case 'share':
+          final text = call.arguments as String?;
+          if (text != null) onShare?.call(text);
           break;
         case 'pip':
           onPip?.call(call.arguments == true);
@@ -37,6 +44,16 @@ class Native {
     if (!supported) return null;
     try {
       return await _channel.invokeMethod<String>('initialInvite');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Text shared to the app that launched it (cold start), if any.
+  static Future<String?> initialShare() async {
+    if (!supported) return null;
+    try {
+      return await _channel.invokeMethod<String>('initialShare');
     } catch (_) {
       return null;
     }

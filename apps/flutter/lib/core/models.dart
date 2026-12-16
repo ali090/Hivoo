@@ -81,12 +81,17 @@ class Member {
   final String userId;
   final String username;
   final String role;
-  const Member(this.userId, this.username, this.role);
+  final int joinedAt;
+  const Member(this.userId, this.username, this.role, [this.joinedAt = 0]);
 
-  factory Member.fromJson(Map<String, dynamic> j) =>
-      Member(j['userId'] as String, j['username'] as String, j['role'] as String);
+  factory Member.fromJson(Map<String, dynamic> j) => Member(
+        j['userId'] as String,
+        j['username'] as String,
+        j['role'] as String,
+        (j['joinedAt'] as num?)?.toInt() ?? 0,
+      );
 
-  Member withRole(String r) => Member(userId, username, r);
+  Member withRole(String r) => Member(userId, username, r, joinedAt);
 }
 
 class ReplyRef {
@@ -115,6 +120,9 @@ class ChatMessage {
   final Map<String, List<String>> reactions;
   final ReplyRef? replyTo;
 
+  /// When the message was pinned, or null.
+  final int? pinnedAt;
+
   /// True for a message this device just sent that the server has not confirmed yet.
   final bool pending;
 
@@ -128,6 +136,7 @@ class ChatMessage {
     this.mentions = const [],
     this.reactions = const {},
     this.replyTo,
+    this.pinnedAt,
     this.pending = false,
   });
 
@@ -146,6 +155,7 @@ class ChatMessage {
           e.key.toString(): ((e.value as List?) ?? const []).map((u) => u.toString()).toList(),
       },
       replyTo: j['replyTo'] is Map ? ReplyRef.fromJson((j['replyTo'] as Map).cast<String, dynamic>()) : null,
+      pinnedAt: (j['pinnedAt'] as num?)?.toInt(),
     );
   }
 
@@ -159,6 +169,7 @@ class ChatMessage {
         mentions: mentions,
         reactions: r,
         replyTo: replyTo,
+        pinnedAt: pinnedAt,
       );
 }
 
@@ -235,4 +246,15 @@ class ApiException implements Exception {
   const ApiException(this.code, this.status);
   @override
   String toString() => 'ApiException($code, $status)';
+}
+
+/// How far a member has read a channel (timestamp of the newest message they saw).
+class ReadMark {
+  final String userId;
+  final String username;
+  final int upTo;
+  const ReadMark(this.userId, this.username, this.upTo);
+
+  factory ReadMark.fromJson(Map<String, dynamic> j) =>
+      ReadMark(j['userId'].toString(), (j['username'] as String?) ?? '', (j['upTo'] as num?)?.toInt() ?? 0);
 }
