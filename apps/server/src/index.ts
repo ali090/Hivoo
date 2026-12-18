@@ -11,6 +11,7 @@ import {
 } from "./auth";
 
 import { buildPreview, parsePublicUrl } from "./preview";
+import { ensureSchema } from "./schema";
 
 export { ChannelRoom } from "./channel-room";
 
@@ -73,11 +74,37 @@ async function roleIn(db: D1Database, serverId: string, userId: string): Promise
   return row?.role ?? null;
 }
 
+app.use("/api/*", async (_c, next) => {
+  await ensureSchema(_c.env.DB);
+  await next();
+});
+
+// "Last seen": written at most once per 30 s per user, never by the background notifier.
+const seenWrites = new Map<string, number>();
+
+function touchPresence(db: D1Database, ctx: { waitUntil(promise: Promise<unknown>): void }, userId: string) {
+  const now = Date.now();
+  if ((seenWrites.get(userId) ?? 0) > now - 30_000) return;
+  seenWrites.set(userId, now);
+  if (seenWrites.size > 5000) seenWrites.clear();
+  ctx.waitUntil(
+    db
+      .prepare(
+        "INSERT INTO presence (user_id, last_seen) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET last_seen = excluded.last_seen",
+      )
+      .bind(userId, now)
+      .run()
+      .then(() => undefined)
+      .catch(() => undefined),
+  );
+}
+
 const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   const token = bearerToken(c.req.header("authorization"));
   const user = token ? await userFromToken(c.env.DB, token) : null;
   if (!user) return c.json({ error: "unauthorized" }, 401);
   c.set("user", user);
+  if (c.req.header("x-hivvo-background") !== "1") touchPresence(c.env.DB, c.executionCtx, user.id);
   await next();
 });
 
@@ -244,19 +271,105 @@ app.post("/api/servers/join", requireAuth, async (c) => {
   const code = typeof body?.code === "string" ? body.code.trim().toLowerCase() : "";
   if (!/^[0-9a-f]{8}$/.test(code)) return c.json({ error: "invalid_code" }, 400);
 
-  const server = await c.env.DB.prepare("SELECT id, name, invite_code FROM servers WHERE invite_code = ?")
+  const userId = c.get("user").id;
+  const invite = await c.env.DB.prepare(
+    "SELECT server_id, expires_at, max_uses, uses, revoked FROM invites WHERE code = ?",
+  )
     .bind(code)
-    .first<{ id: string; name: string; invite_code: string }>();
+    .first<{ server_id: string; expires_at: number | null; max_uses: number | null; uses: number; revoked: number }>();
+
+  const server = invite
+    ? await c.env.DB.prepare("SELECT id, name, invite_code FROM servers WHERE id = ?")
+        .bind(invite.server_id)
+        .first<{ id: string; name: string; invite_code: string }>()
+    : await c.env.DB.prepare("SELECT id, name, invite_code FROM servers WHERE invite_code = ?")
+        .bind(code)
+        .first<{ id: string; name: string; invite_code: string }>();
   if (!server) return c.json({ error: "invite_not_found" }, 404);
 
-  await c.env.DB.prepare(
-    "INSERT OR IGNORE INTO members (server_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
-  )
-    .bind(server.id, c.get("user").id, Date.now())
-    .run();
+  const already = await roleIn(c.env.DB, server.id, userId);
+  if (!already && invite) {
+    const dead =
+      invite.revoked === 1 ||
+      (invite.expires_at !== null && invite.expires_at < Date.now()) ||
+      (invite.max_uses !== null && invite.uses >= invite.max_uses);
+    if (dead) return c.json({ error: "invite_expired" }, 410);
+  }
 
-  const role = (await roleIn(c.env.DB, server.id, c.get("user").id)) ?? "member";
+  if (!already) {
+    const result = await c.env.DB.prepare(
+      "INSERT OR IGNORE INTO members (server_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
+    )
+      .bind(server.id, userId, Date.now())
+      .run();
+    if (invite && result.meta.changes > 0) {
+      await c.env.DB.prepare("UPDATE invites SET uses = uses + 1 WHERE code = ?").bind(code).run();
+    }
+  }
+
+  const role = (await roleIn(c.env.DB, server.id, userId)) ?? "member";
   return c.json({ server: { id: server.id, name: server.name, inviteCode: server.invite_code, role } });
+});
+
+// Invite links with an optional expiry and use limit (owner / moderator).
+app.post("/api/servers/:id/invites", requireAuth, async (c) => {
+  const serverId = c.req.param("id");
+  const me = c.get("user");
+  const role = await roleIn(c.env.DB, serverId, me.id);
+  if (role !== "owner" && role !== "moderator") return c.json({ error: "forbidden" }, 403);
+
+  const body = await readJson<{ hours: number | null; maxUses: number | null }>(c.req.raw);
+  const hours = typeof body?.hours === "number" ? Math.floor(body.hours) : null;
+  const maxUses = typeof body?.maxUses === "number" ? Math.floor(body.maxUses) : null;
+  if (hours !== null && (hours < 1 || hours > 24 * 30)) return c.json({ error: "invalid_invite" }, 400);
+  if (maxUses !== null && (maxUses < 1 || maxUses > 500)) return c.json({ error: "invalid_invite" }, 400);
+
+  const code = randomHex(4);
+  const now = Date.now();
+  const expiresAt = hours === null ? null : now + hours * 3_600_000;
+  await c.env.DB.prepare(
+    "INSERT INTO invites (code, server_id, created_by, created_at, expires_at, max_uses) VALUES (?, ?, ?, ?, ?, ?)",
+  )
+    .bind(code, serverId, me.id, now, expiresAt, maxUses)
+    .run();
+  return c.json({ invite: { code, createdAt: now, expiresAt, maxUses, uses: 0 } }, 201);
+});
+
+app.get("/api/servers/:id/invites", requireAuth, async (c) => {
+  const serverId = c.req.param("id");
+  const role = await roleIn(c.env.DB, serverId, c.get("user").id);
+  if (role !== "owner" && role !== "moderator") return c.json({ error: "forbidden" }, 403);
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT code, created_at AS createdAt, expires_at AS expiresAt, max_uses AS maxUses, uses
+       FROM invites
+      WHERE server_id = ? AND revoked = 0
+        AND (expires_at IS NULL OR expires_at > ?)
+        AND (max_uses IS NULL OR uses < max_uses)
+      ORDER BY created_at DESC LIMIT 50`,
+  )
+    .bind(serverId, Date.now())
+    .all();
+  return c.json({ invites: results });
+});
+
+app.delete("/api/servers/:id/invites/:code", requireAuth, async (c) => {
+  const serverId = c.req.param("id");
+  const role = await roleIn(c.env.DB, serverId, c.get("user").id);
+  if (role !== "owner" && role !== "moderator") return c.json({ error: "forbidden" }, 403);
+  await c.env.DB.prepare("UPDATE invites SET revoked = 1 WHERE code = ? AND server_id = ?")
+    .bind(c.req.param("code").toLowerCase(), serverId)
+    .run();
+  return c.json({ ok: true });
+});
+
+/** Replaces the community's permanent invite code (the old one stops working). */
+app.post("/api/servers/:id/invite-code/reset", requireAuth, async (c) => {
+  const serverId = c.req.param("id");
+  if ((await roleIn(c.env.DB, serverId, c.get("user").id)) !== "owner") return c.json({ error: "forbidden" }, 403);
+  const inviteCode = randomHex(4);
+  await c.env.DB.prepare("UPDATE servers SET invite_code = ? WHERE id = ?").bind(inviteCode, serverId).run();
+  return c.json({ inviteCode });
 });
 
 app.get("/api/servers/:id/channels", requireAuth, async (c) => {
@@ -315,8 +428,10 @@ app.get("/api/servers/:id/members", requireAuth, async (c) => {
   if (!(await roleIn(c.env.DB, serverId, c.get("user").id))) return c.json({ error: "forbidden" }, 403);
 
   const { results } = await c.env.DB.prepare(
-    `SELECT u.id AS userId, u.username AS username, m.role AS role, m.joined_at AS joinedAt
+    `SELECT u.id AS userId, u.username AS username, m.role AS role, m.joined_at AS joinedAt,
+            p.last_seen AS lastSeen
        FROM members m JOIN users u ON u.id = m.user_id
+       LEFT JOIN presence p ON p.user_id = u.id
       WHERE m.server_id = ?
       ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'moderator' THEN 1 ELSE 2 END, u.username`,
   )
@@ -494,6 +609,26 @@ app.get("/api/files/:key", async (c) => {
 
 // ---- realtime ------------------------------------------------------------
 
+/** Role of [userId] in a channel or DM; null when the channel does not exist or access is denied. */
+async function channelAccess(
+  db: D1Database,
+  channelId: string,
+  userId: string,
+): Promise<{ exists: boolean; role: Role | null }> {
+  const channel = await db
+    .prepare("SELECT server_id FROM channels WHERE id = ?")
+    .bind(channelId)
+    .first<{ server_id: string }>();
+  if (channel) return { exists: true, role: await roleIn(db, channel.server_id, userId) };
+
+  const dm = await db
+    .prepare("SELECT user_a, user_b FROM dms WHERE id = ?")
+    .bind(channelId)
+    .first<{ user_a: string; user_b: string }>();
+  if (!dm) return { exists: false, role: null };
+  return { exists: true, role: dm.user_a === userId || dm.user_b === userId ? "member" : null };
+}
+
 app.get("/api/channels/:id/ws", async (c) => {
   if (c.req.header("upgrade") !== "websocket") return c.json({ error: "expected_websocket" }, 426);
 
@@ -503,32 +638,156 @@ app.get("/api/channels/:id/ws", async (c) => {
   if (!user) return c.json({ error: "unauthorized" }, 401);
 
   const channelId = c.req.param("id");
-  const channel = await c.env.DB.prepare("SELECT server_id FROM channels WHERE id = ?")
-    .bind(channelId)
-    .first<{ server_id: string }>();
-  if (!channel) return c.json({ error: "not_found" }, 404);
-
-  const role = await roleIn(c.env.DB, channel.server_id, user.id);
-  if (!role) return c.json({ error: "forbidden" }, 403);
+  const access = await channelAccess(c.env.DB, channelId, user.id);
+  if (!access.exists) return c.json({ error: "not_found" }, 404);
+  if (!access.role) return c.json({ error: "forbidden" }, 403);
+  touchPresence(c.env.DB, c.executionCtx, user.id);
 
   const headers = new Headers(c.req.raw.headers);
   headers.set("x-hivvo-user-id", user.id);
   headers.set("x-hivvo-username", user.username);
-  headers.set("x-hivvo-role", role);
+  headers.set("x-hivvo-role", access.role);
+  headers.set("x-hivvo-channel", channelId);
 
   return c.env.CHANNEL.getByName(channelId).fetch(new Request(c.req.raw, { headers }));
 });
 
 app.get("/api/channels/:id/search", requireAuth, async (c) => {
   const channelId = c.req.param("id");
-  const channel = await c.env.DB.prepare("SELECT server_id FROM channels WHERE id = ?")
-    .bind(channelId)
-    .first<{ server_id: string }>();
-  if (!channel) return c.json({ error: "not_found" }, 404);
-  if (!(await roleIn(c.env.DB, channel.server_id, c.get("user").id))) return c.json({ error: "forbidden" }, 403);
+  const access = await channelAccess(c.env.DB, channelId, c.get("user").id);
+  if (!access.exists) return c.json({ error: "not_found" }, 404);
+  if (!access.role) return c.json({ error: "forbidden" }, 403);
 
   const messages = await c.env.CHANNEL.getByName(channelId).search(c.req.query("q") ?? "");
   return c.json({ messages });
+});
+
+// ---- direct messages --------------------------------------------------------
+
+function parseReads(raw: string | undefined): Map<string, number> {
+  const reads = new Map<string, number>();
+  for (const part of (raw ?? "").split(",")) {
+    const [id, ts] = part.split(":");
+    const n = Number(ts);
+    if (id && Number.isFinite(n)) reads.set(id, n);
+  }
+  return reads;
+}
+
+app.post("/api/dms", requireAuth, async (c) => {
+  const me = c.get("user");
+  const body = await readJson<{ userId: string }>(c.req.raw);
+  const otherId = typeof body?.userId === "string" ? body.userId : "";
+  if (!otherId || otherId === me.id) return c.json({ error: "invalid_user" }, 400);
+
+  const other = await c.env.DB.prepare("SELECT id, username FROM users WHERE id = ?")
+    .bind(otherId)
+    .first<{ id: string; username: string }>();
+  if (!other) return c.json({ error: "not_found" }, 404);
+
+  const shared = await c.env.DB.prepare(
+    `SELECT 1 AS ok FROM members a JOIN members b ON a.server_id = b.server_id
+      WHERE a.user_id = ? AND b.user_id = ? LIMIT 1`,
+  )
+    .bind(me.id, otherId)
+    .first();
+  if (!shared) return c.json({ error: "forbidden" }, 403);
+
+  const [a, b] = me.id < otherId ? [me.id, otherId] : [otherId, me.id];
+  let row = await c.env.DB.prepare("SELECT id FROM dms WHERE user_a = ? AND user_b = ?")
+    .bind(a, b)
+    .first<{ id: string }>();
+  if (!row) {
+    const id = crypto.randomUUID();
+    await c.env.DB.prepare("INSERT OR IGNORE INTO dms (id, user_a, user_b, created_at) VALUES (?, ?, ?, ?)")
+      .bind(id, a, b, Date.now())
+      .run();
+    row = await c.env.DB.prepare("SELECT id FROM dms WHERE user_a = ? AND user_b = ?")
+      .bind(a, b)
+      .first<{ id: string }>();
+  }
+  return c.json({ dm: { id: row?.id, userId: other.id, username: other.username } });
+});
+
+app.get("/api/dms", requireAuth, async (c) => {
+  const me = c.get("user");
+  const { results } = await c.env.DB.prepare(
+    `SELECT d.id AS id, u.id AS userId, u.username AS username
+       FROM dms d JOIN users u ON u.id = CASE WHEN d.user_a = ? THEN d.user_b ELSE d.user_a END
+      WHERE d.user_a = ? OR d.user_b = ?
+      ORDER BY d.created_at`,
+  )
+    .bind(me.id, me.id, me.id)
+    .all<{ id: string; userId: string; username: string }>();
+
+  const reads = parseReads(c.req.query("reads"));
+  const dms = await Promise.all(
+    results.map(async (dm) => {
+      try {
+        const since = reads.get(dm.id) ?? Number.MAX_SAFE_INTEGER;
+        const summary = await c.env.CHANNEL.getByName(dm.id).summary(since, me.id);
+        return { ...dm, last: summary.last, unread: summary.unread };
+      } catch (err) {
+        console.error(JSON.stringify({ level: "error", message: String(err), dm: dm.id }));
+        return { ...dm, last: null, unread: 0 };
+      }
+    }),
+  );
+  return c.json({ dms });
+});
+
+// ---- notification inbox (read by the Android background notifier) ------------
+
+app.get("/api/inbox", requireAuth, async (c) => {
+  const me = c.get("user");
+  const now = Date.now();
+  const after = Math.max(Number(c.req.query("after") ?? "0") || 0, 0);
+  if (after === 0) return c.json({ now, items: [] });
+
+  const channels = await c.env.DB.prepare(
+    `SELECT a.channel_id AS id, c.name AS name, s.name AS serverName, a.last_username AS username,
+            a.last_preview AS preview, a.last_ts AS ts
+       FROM channel_activity a
+       JOIN channels c ON c.id = a.channel_id
+       JOIN servers s ON s.id = c.server_id
+       JOIN members m ON m.server_id = c.server_id AND m.user_id = ?
+      WHERE a.last_ts > ? AND a.last_user_id != ?
+      LIMIT 30`,
+  )
+    .bind(me.id, after, me.id)
+    .all<{ id: string; name: string; serverName: string; username: string; preview: string; ts: number }>();
+
+  const dms = await c.env.DB.prepare(
+    `SELECT a.channel_id AS id, a.last_username AS username, a.last_preview AS preview, a.last_ts AS ts
+       FROM channel_activity a JOIN dms d ON d.id = a.channel_id
+      WHERE (d.user_a = ? OR d.user_b = ?) AND a.last_ts > ? AND a.last_user_id != ?
+      LIMIT 30`,
+  )
+    .bind(me.id, me.id, after, me.id)
+    .all<{ id: string; username: string; preview: string; ts: number }>();
+
+  const tag = `@${me.username.toLowerCase()}`;
+  const items = [
+    ...channels.results.map((r) => ({
+      id: r.id,
+      dm: false,
+      title: `${r.serverName} · #${r.name}`,
+      username: r.username,
+      preview: r.preview,
+      mention: r.preview.toLowerCase().includes(tag),
+      ts: r.ts,
+    })),
+    ...dms.results.map((r) => ({
+      id: r.id,
+      dm: true,
+      title: r.username,
+      username: r.username,
+      preview: r.preview,
+      mention: false,
+      ts: r.ts,
+    })),
+  ];
+  return c.json({ now, items });
 });
 
 // ---- fallbacks -----------------------------------------------------------

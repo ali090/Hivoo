@@ -24,6 +24,30 @@ export interface Member {
   userId: string;
   username: string;
   role: Role;
+  /** Last time the member's app talked to the server (ms), null if never. */
+  lastSeen?: number | null;
+}
+
+/** A poll attached to a message: who voted for which option. */
+export interface Poll {
+  options: { text: string; votes: string[] }[];
+  multi: boolean;
+}
+
+/** An invite link with an optional expiry and use limit. */
+export interface InviteInfo {
+  code: string;
+  createdAt: number;
+  expiresAt: number | null;
+  maxUses: number | null;
+  uses: number;
+}
+
+/** A direct-message conversation with another member. */
+export interface DmInfo {
+  id: string;
+  userId: string;
+  username: string;
 }
 
 /** The message another message is replying to (snapshot shown above the reply). */
@@ -57,6 +81,8 @@ export interface ChatMessage {
   pinnedAt?: number | null;
   /** Set when this message is a reply to another one. */
   replyTo?: ReplyRef | null;
+  /** Set when this message is a poll (the content is the question). */
+  poll?: Poll | null;
   /** emoji -> ids of the users who reacted with it */
   reactions: Record<string, string[]>;
 }
@@ -67,6 +93,8 @@ export type ClientEvent =
   | { type: "typing" }
   | { type: "read"; upTo: number }
   | { type: "pin"; id: string; pinned: boolean }
+  | { type: "poll"; question: string; options: string[]; multi?: boolean }
+  | { type: "vote"; id: string; option: number }
   | { type: "edit"; id: string; content: string }
   | { type: "delete"; id: string }
   | { type: "react"; id: string; emoji: string };
@@ -125,6 +153,9 @@ export const LIMITS = {
   passwordMin: 8,
   nameMax: 40,
   uploadBytes: 5 * 1024 * 1024,
+  pollOptionsMin: 2,
+  pollOptionsMax: 8,
+  pollTextMax: 80,
 } as const;
 
 /** Matches @username mentions. Usernames allow letters (any language), digits and "_". */

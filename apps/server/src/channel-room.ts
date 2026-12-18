@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { ensureSchema } from "./schema";
 import {
   IMAGE_URL_PATTERN,
   LIMITS,
@@ -6,6 +7,7 @@ import {
   extractMentions,
   type ChatMessage,
   type ClientEvent,
+  type Poll,
   type ReadMark,
   type ReplyRef,
   type Role,
@@ -13,6 +15,7 @@ import {
 } from "@hivvo/shared";
 
 interface Attachment {
+  channelId?: string;
   userId: string;
   username: string;
   role: Role;
@@ -28,6 +31,7 @@ interface MessageRow extends Record<string, SqlStorageValue> {
   edited_at: number | null;
   reply_to: string | null;
   pinned_at: number | null;
+  poll: string | null;
 }
 
 interface ReactionRow extends Record<string, SqlStorageValue> {
@@ -70,6 +74,15 @@ export class ChannelRoom extends DurableObject<Env> {
       if (!cols.some((col) => col.name === "pinned_at")) {
         sql.exec("ALTER TABLE messages ADD COLUMN pinned_at INTEGER");
       }
+      if (!cols.some((col) => col.name === "poll")) {
+        sql.exec("ALTER TABLE messages ADD COLUMN poll TEXT");
+      }
+      sql.exec(`CREATE TABLE IF NOT EXISTS poll_votes (
+        message_id TEXT NOT NULL,
+        option     INTEGER NOT NULL,
+        user_id    TEXT NOT NULL,
+        PRIMARY KEY (message_id, option, user_id)
+      )`);
       sql.exec(`CREATE TABLE IF NOT EXISTS reads (
         user_id  TEXT PRIMARY KEY,
         username TEXT NOT NULL,
@@ -86,6 +99,7 @@ export class ChannelRoom extends DurableObject<Env> {
     const userId = request.headers.get("x-hivvo-user-id");
     const username = request.headers.get("x-hivvo-username");
     const role = request.headers.get("x-hivvo-role") as Role | null;
+    const channelId = request.headers.get("x-hivvo-channel") ?? undefined;
     if (!userId || !username || !role) {
       return new Response("Missing identity", { status: 400 });
     }
@@ -95,7 +109,7 @@ export class ChannelRoom extends DurableObject<Env> {
     const server = pair[1];
 
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ userId, username, role } satisfies Attachment);
+    server.serializeAttachment({ channelId, userId, username, role } satisfies Attachment);
 
     this.send(server, {
       type: "history",
@@ -132,6 +146,10 @@ export class ChannelRoom extends DurableObject<Env> {
         return this.handleRead(who, event.upTo);
       case "pin":
         return this.handlePin(ws, who, event.id, event.pinned);
+      case "poll":
+        return this.handlePoll(ws, who, event.question, event.options, event.multi);
+      case "vote":
+        return this.handleVote(ws, who, event.id, event.option);
       case "edit":
         return this.handleEdit(ws, who, event.id, event.content);
       case "delete":
@@ -292,7 +310,93 @@ export class ChannelRoom extends DurableObject<Env> {
     );
 
     const message = this.getMessage(id);
-    if (message) this.broadcast({ type: "message", message });
+    if (message) {
+      this.broadcast({ type: "message", message });
+      this.recordActivity(message, who.channelId);
+    }
+  }
+
+  private handlePoll(ws: WebSocket, who: Attachment, rawQuestion: unknown, rawOptions: unknown, rawMulti: unknown) {
+    const question = typeof rawQuestion === "string" ? rawQuestion.trim() : "";
+    const options = Array.isArray(rawOptions)
+      ? rawOptions
+          .filter((o): o is string => typeof o === "string")
+          .map((o) => o.trim())
+          .filter((o) => o.length > 0)
+      : [];
+    if (
+      !question ||
+      question.length > LIMITS.messageLength ||
+      options.length < LIMITS.pollOptionsMin ||
+      options.length > LIMITS.pollOptionsMax ||
+      options.some((o) => o.length > LIMITS.pollTextMax)
+    ) {
+      return this.send(ws, { type: "error", error: "invalid_poll" });
+    }
+
+    const id = crypto.randomUUID();
+    this.ctx.storage.sql.exec(
+      `INSERT INTO messages (id, user_id, username, content, image_url, created_at, poll)
+       VALUES (?, ?, ?, ?, NULL, ?, ?)`,
+      id,
+      who.userId,
+      who.username,
+      question,
+      Date.now(),
+      JSON.stringify({ options, multi: rawMulti === true }),
+    );
+    const message = this.getMessage(id);
+    if (message) {
+      this.broadcast({ type: "message", message });
+      this.recordActivity(message, who.channelId);
+    }
+  }
+
+  private handleVote(ws: WebSocket, who: Attachment, id: unknown, rawOption: unknown) {
+    const row = typeof id === "string" ? this.rowFor(id) : undefined;
+    if (!row || !row.poll) return this.send(ws, { type: "error", error: "not_found" });
+    const spec = JSON.parse(row.poll) as { options: string[]; multi: boolean };
+    const option = typeof rawOption === "number" ? Math.floor(rawOption) : -1;
+    if (option < 0 || option >= spec.options.length) return this.send(ws, { type: "error", error: "invalid_vote" });
+
+    const sql = this.ctx.storage.sql;
+    const had = sql
+      .exec("SELECT 1 AS x FROM poll_votes WHERE message_id = ? AND option = ? AND user_id = ?", row.id, option, who.userId)
+      .toArray().length > 0;
+    this.ctx.storage.transactionSync(() => {
+      if (had) {
+        sql.exec("DELETE FROM poll_votes WHERE message_id = ? AND option = ? AND user_id = ?", row.id, option, who.userId);
+        return;
+      }
+      if (!spec.multi) sql.exec("DELETE FROM poll_votes WHERE message_id = ? AND user_id = ?", row.id, who.userId);
+      sql.exec("INSERT INTO poll_votes (message_id, option, user_id) VALUES (?, ?, ?)", row.id, option, who.userId);
+    });
+    const message = this.getMessage(row.id);
+    if (message) this.broadcast({ type: "edited", message });
+  }
+
+  /** Keeps the per-channel "latest message" row in D1 that the notification inbox reads. */
+  private recordActivity(message: ChatMessage, channelId?: string) {
+    const channel = channelId ?? this.ctx.id.name;
+    if (!channel) return;
+    const preview = (message.poll ? `📊 ${message.content}` : message.content || "📷").slice(0, 200);
+    this.ctx.waitUntil(
+      (async () => {
+        try {
+          await ensureSchema(this.env.DB);
+          await this.env.DB.prepare(
+            `INSERT INTO channel_activity (channel_id, last_ts, last_user_id, last_username, last_preview)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(channel_id) DO UPDATE SET last_ts = excluded.last_ts, last_user_id = excluded.last_user_id,
+               last_username = excluded.last_username, last_preview = excluded.last_preview`,
+          )
+            .bind(channel, message.createdAt, message.userId, message.username, preview)
+            .run();
+        } catch (err) {
+          console.error(JSON.stringify({ level: "error", message: String(err), where: "recordActivity" }));
+        }
+      })(),
+    );
   }
 
   private handleEdit(ws: WebSocket, who: Attachment, id: unknown, rawContent: unknown) {
@@ -306,6 +410,7 @@ export class ChannelRoom extends DurableObject<Env> {
     if (existing.user_id !== who.userId) {
       return this.send(ws, { type: "error", error: "forbidden" });
     }
+    if (existing.poll) return this.send(ws, { type: "error", error: "invalid_edit" });
 
     this.ctx.storage.sql.exec(
       "UPDATE messages SET content = ?, edited_at = ? WHERE id = ?",
@@ -331,6 +436,7 @@ export class ChannelRoom extends DurableObject<Env> {
 
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec("DELETE FROM reactions WHERE message_id = ?", id);
+      this.ctx.storage.sql.exec("DELETE FROM poll_votes WHERE message_id = ?", id);
       this.ctx.storage.sql.exec("DELETE FROM messages WHERE id = ?", id);
     });
     this.broadcast({ type: "deleted", id });
@@ -433,6 +539,21 @@ export class ChannelRoom extends DurableObject<Env> {
     };
   }
 
+  private pollFor(row: MessageRow): Poll | null {
+    if (!row.poll) return null;
+    const spec = JSON.parse(row.poll) as { options: string[]; multi: boolean };
+    const votes = this.ctx.storage.sql
+      .exec<{ option: number; user_id: string }>("SELECT option, user_id FROM poll_votes WHERE message_id = ?", row.id)
+      .toArray();
+    return {
+      multi: spec.multi,
+      options: spec.options.map((text, i) => ({
+        text,
+        votes: votes.filter((v) => v.option === i).map((v) => v.user_id),
+      })),
+    };
+  }
+
   private toMessage(row: MessageRow, reactions: Record<string, string[]>): ChatMessage {
     return {
       id: row.id,
@@ -444,6 +565,7 @@ export class ChannelRoom extends DurableObject<Env> {
       editedAt: row.edited_at,
       mentions: extractMentions(row.content),
       replyTo: this.replyRef(row.reply_to),
+      poll: this.pollFor(row),
       pinnedAt: row.pinned_at ?? null,
       reactions,
     };
