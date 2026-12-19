@@ -15,7 +15,7 @@ class MembersScreen extends StatelessWidget {
     final joined = m.joinedAt > 0 ? DateTime.fromMillisecondsSinceEpoch(m.joinedAt) : null;
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: c.dark ? const Color(0xFF0A1C1A) : Colors.white,
+      backgroundColor: c.dark ? c.surface : Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => SafeArea(
         child: Padding(
@@ -28,10 +28,23 @@ class MembersScreen extends StatelessWidget {
               Text(m.username, style: TextStyle(color: c.text, fontSize: 22, fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
               Text(roleText, style: TextStyle(color: m.role == Roles.member ? c.muted : c.accent)),
+              const SizedBox(height: 4),
+              Text(lastSeenText(s, m),
+                  style: TextStyle(color: m.online ? c.accent : c.muted, fontSize: 13)),
               if (joined != null) ...[
                 const SizedBox(height: 10),
                 Text('${s.t('joinedOn')} ${joined.day}/${joined.month}/${joined.year}',
                     style: TextStyle(color: c.muted, fontSize: 13)),
+              ],
+              if (!isMe) ...[
+                const SizedBox(height: 16),
+                PrimaryButton(s.t('sendDm'), () async {
+                  Navigator.of(ctx).pop();
+                  final error = await controller.openDm(m.userId);
+                  if (error != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.error(error))));
+                  }
+                }),
               ],
               if (isMe) ...[
                 const SizedBox(height: 16),
@@ -101,7 +114,26 @@ class MembersScreen extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     child: Row(
                       children: [
-                        RoundAvatar(m.username, size: 42),
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            RoundAvatar(m.username, size: 42),
+                            if (m.online)
+                              PositionedDirectional(
+                                end: -1,
+                                bottom: -1,
+                                child: Container(
+                                  width: 13,
+                                  height: 13,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF3DDC84),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: c.bg, width: 2),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(
@@ -111,9 +143,14 @@ class MembersScreen extends StatelessWidget {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(color: c.text, fontWeight: FontWeight.w500)),
-                              Text(roleLabel(m.role),
+                              Text('${roleLabel(m.role)} · ${lastSeenText(s, m)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                      color: m.role == Roles.member ? c.muted : c.accent, fontSize: 12)),
+                                      color: m.online
+                                          ? c.accent
+                                          : (m.role == Roles.member ? c.muted : c.accent),
+                                      fontSize: 12)),
                             ],
                           ),
                         ),

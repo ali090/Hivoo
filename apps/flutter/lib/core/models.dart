@@ -64,7 +64,8 @@ class ChannelInfo {
   final String name;
   final ChannelLast? last;
   final int unread;
-  const ChannelInfo(this.id, this.serverId, this.name, {this.last, this.unread = 0});
+  final bool isDm;
+  const ChannelInfo(this.id, this.serverId, this.name, {this.last, this.unread = 0, this.isDm = false});
 
   factory ChannelInfo.fromJson(Map<String, dynamic> j) => ChannelInfo(
         j['id'] as String,
@@ -74,7 +75,7 @@ class ChannelInfo {
         unread: (j['unread'] as num?)?.toInt() ?? 0,
       );
 
-  ChannelInfo withUnread(int n) => ChannelInfo(id, serverId, name, last: last, unread: n);
+  ChannelInfo withUnread(int n) => ChannelInfo(id, serverId, name, last: last, unread: n, isDm: isDm);
 }
 
 class Member {
@@ -82,16 +83,83 @@ class Member {
   final String username;
   final String role;
   final int joinedAt;
-  const Member(this.userId, this.username, this.role, [this.joinedAt = 0]);
+  final int lastSeen; // ms since epoch, 0 = never
+
+  const Member(this.userId, this.username, this.role, [this.joinedAt = 0, this.lastSeen = 0]);
 
   factory Member.fromJson(Map<String, dynamic> j) => Member(
         j['userId'] as String,
         j['username'] as String,
         j['role'] as String,
         (j['joinedAt'] as num?)?.toInt() ?? 0,
+        (j['lastSeen'] as num?)?.toInt() ?? 0,
       );
 
-  Member withRole(String r) => Member(userId, username, r, joinedAt);
+  Member withRole(String r) => Member(userId, username, r, joinedAt, lastSeen);
+
+  /// The app polls every ~12 s while open, so 60 s without contact means offline.
+  bool get online => lastSeen > 0 && DateTime.now().millisecondsSinceEpoch - lastSeen < 60000;
+}
+
+class PollOption {
+  final String text;
+  final List<String> votes; // user ids
+  const PollOption(this.text, this.votes);
+}
+
+class Poll {
+  final bool multi;
+  final List<PollOption> options;
+  const Poll(this.multi, this.options);
+
+  factory Poll.fromJson(Map<String, dynamic> j) => Poll(
+        (j['multi'] as bool?) ?? false,
+        ((j['options'] as List?) ?? const [])
+            .map((o) => PollOption(
+                  (o as Map)['text'].toString(),
+                  ((o['votes'] as List?) ?? const []).map((v) => v.toString()).toList(),
+                ))
+            .toList(),
+      );
+
+  int get totalVoters => options.expand((o) => o.votes).toSet().length;
+}
+
+/// A direct-message conversation. Opened like a channel (serverId is empty).
+class DmInfo {
+  final String id;
+  final String userId;
+  final String username;
+  final ChannelLast? last;
+  final int unread;
+  const DmInfo(this.id, this.userId, this.username, {this.last, this.unread = 0});
+
+  factory DmInfo.fromJson(Map<String, dynamic> j) => DmInfo(
+        j['id'] as String,
+        j['userId'] as String,
+        j['username'] as String,
+        last: j['last'] is Map ? ChannelLast.fromJson((j['last'] as Map).cast<String, dynamic>()) : null,
+        unread: (j['unread'] as num?)?.toInt() ?? 0,
+      );
+
+  ChannelInfo asChannel() => ChannelInfo(id, '', username, last: last, unread: unread, isDm: true);
+}
+
+class InviteInfo {
+  final String code;
+  final int createdAt;
+  final int? expiresAt;
+  final int? maxUses;
+  final int uses;
+  const InviteInfo(this.code, this.createdAt, this.expiresAt, this.maxUses, this.uses);
+
+  factory InviteInfo.fromJson(Map<String, dynamic> j) => InviteInfo(
+        j['code'] as String,
+        (j['createdAt'] as num?)?.toInt() ?? 0,
+        (j['expiresAt'] as num?)?.toInt(),
+        (j['maxUses'] as num?)?.toInt(),
+        (j['uses'] as num?)?.toInt() ?? 0,
+      );
 }
 
 class ReplyRef {
@@ -119,6 +187,7 @@ class ChatMessage {
   final List<String> mentions;
   final Map<String, List<String>> reactions;
   final ReplyRef? replyTo;
+  final Poll? poll;
 
   /// When the message was pinned, or null.
   final int? pinnedAt;
@@ -136,6 +205,7 @@ class ChatMessage {
     this.mentions = const [],
     this.reactions = const {},
     this.replyTo,
+    this.poll,
     this.pinnedAt,
     this.pending = false,
   });
@@ -155,6 +225,7 @@ class ChatMessage {
           e.key.toString(): ((e.value as List?) ?? const []).map((u) => u.toString()).toList(),
       },
       replyTo: j['replyTo'] is Map ? ReplyRef.fromJson((j['replyTo'] as Map).cast<String, dynamic>()) : null,
+      poll: j['poll'] is Map ? Poll.fromJson((j['poll'] as Map).cast<String, dynamic>()) : null,
       pinnedAt: (j['pinnedAt'] as num?)?.toInt(),
     );
   }
@@ -169,6 +240,7 @@ class ChatMessage {
         mentions: mentions,
         reactions: r,
         replyTo: replyTo,
+        poll: poll,
         pinnedAt: pinnedAt,
       );
 }

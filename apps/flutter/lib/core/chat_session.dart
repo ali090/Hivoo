@@ -238,6 +238,11 @@ class ChatSession extends ChangeNotifier {
     });
   }
 
+  bool sendPoll(String question, List<String> options, {bool multi = false}) =>
+      _send({'type': 'poll', 'question': question, 'options': options, 'multi': multi});
+
+  bool vote(String id, int option) => _send({'type': 'vote', 'id': id, 'option': option});
+
   bool pin(String id, bool pinned) => _send({'type': 'pin', 'id': id, 'pinned': pinned});
 
   bool edit(String id, String content) => _send({'type': 'edit', 'id': id, 'content': content});

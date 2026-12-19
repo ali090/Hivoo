@@ -69,6 +69,15 @@ class _ChatScreenState extends State<ChatScreen> {
   final Map<String, Timer> _deleteTimers = {};
   ChatSession? _session;
 
+  // Multi-select (long press -> Select).
+  final Set<String> _selected = {};
+  bool get _selecting => _selected.isNotEmpty;
+
+  // Pinned banner cycles through all pinned messages.
+  int _pinIdx = 0;
+
+  Timer? _draftTimer;
+
   // Search.
   bool _searching = false;
   bool _searchBusy = false;
@@ -81,10 +90,14 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _session = _c.chat;
     final shared = _c.takeSharedText();
-    if (shared != null) _text.text = shared;
+    _text.text = shared ?? _c.draftFor(widget.channel.id);
     _text.addListener(() {
       setState(() {});
       if (_text.text.isNotEmpty && _editing == null) _c.chat?.typing();
+      if (_editing == null) {
+        _draftTimer?.cancel();
+        _draftTimer = Timer(const Duration(milliseconds: 600), () => _c.saveDraft(widget.channel.id, _text.text));
+      }
     });
     _scroll.addListener(() {
       final away = _scroll.hasClients && _scroll.offset > 160;
@@ -108,6 +121,8 @@ class _ChatScreenState extends State<ChatScreen> {
       } catch (_) {}
     }
     _flashTimer?.cancel();
+    _draftTimer?.cancel();
+    if (_editing == null) _c.saveDraft(widget.channel.id, _text.text);
     _text.dispose();
     _searchText.dispose();
     _scroll.dispose();
@@ -234,12 +249,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final c = context.c;
     final s = context.s;
     final mine = m.userId == _c.session?.userId;
-    final moderator = canModerate(_c.myRole);
+    final moderator = canModerate(_c.myRole) && !widget.channel.isDm;
     final canDelete = mine || moderator;
     showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
-        backgroundColor: c.dark ? const Color(0xFF0A1C1A) : Colors.white,
+        backgroundColor: c.dark ? c.surface : Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22), side: BorderSide(color: c.border)),
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -262,6 +277,7 @@ class _ChatScreenState extends State<ChatScreen> {
               const SizedBox(height: 6),
               _action(ctx, s.t('reply'), c.text, () => _startReply(m)),
               _action(ctx, s.t('copy'), c.text, () => Clipboard.setData(ClipboardData(text: m.content))),
+              _action(ctx, s.t('select'), c.text, () => _toggleSelect(m.id)),
               if (moderator)
                 _action(ctx, m.pinnedAt == null ? s.t('pin') : s.t('unpin'), c.text,
                     () => session.pin(m.id, m.pinnedAt == null)),
@@ -279,6 +295,122 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       ),
     );
+  }
+
+  void _toggleSelect(String id) {
+    setState(() {
+      if (!_selected.remove(id)) _selected.add(id);
+    });
+  }
+
+  void _copySelected() {
+    final s = context.s;
+    final text = _lastVisible.where((m) => _selected.contains(m.id)).map((m) => m.content).join('\n');
+    Clipboard.setData(ClipboardData(text: text));
+    setState(_selected.clear);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.t('copiedDone')), duration: const Duration(seconds: 1)));
+  }
+
+  Future<void> _deleteSelected(ChatSession session) async {
+    final s = context.s;
+    final me = _c.session?.userId;
+    final moderator = canModerate(_c.myRole) && !widget.channel.isDm;
+    final deletable = _lastVisible
+        .where((m) => _selected.contains(m.id) && !m.pending && (m.userId == me || moderator))
+        .toList();
+    if (deletable.isEmpty) {
+      setState(_selected.clear);
+      return;
+    }
+    final ok = await confirmDialog(
+      context,
+      title: s.t('deleteSelected'),
+      body: s.t('selectedCount').replaceFirst('%s', '${deletable.length}'),
+      action: s.t('delete'),
+    );
+    if (!ok) return;
+    for (final m in deletable) {
+      session.delete(m.id);
+    }
+    if (mounted) setState(_selected.clear);
+  }
+
+  Future<void> _createPoll(ChatSession session) async {
+    final s = context.s;
+    final c = context.c;
+    final question = TextEditingController();
+    final options = [TextEditingController(), TextEditingController()];
+    var multi = false;
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: c.dark ? c.surface : Colors.white,
+          title: Text(s.t('poll'), style: TextStyle(color: c.text, fontWeight: FontWeight.w800)),
+          content: SizedBox(
+            width: 320,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: question,
+                    autofocus: true,
+                    maxLength: 200,
+                    style: TextStyle(color: c.text),
+                    decoration: InputDecoration(labelText: s.t('pollQuestion'), counterText: ''),
+                  ),
+                  for (var i = 0; i < options.length; i++)
+                    TextField(
+                      controller: options[i],
+                      maxLength: 80,
+                      style: TextStyle(color: c.text),
+                      decoration: InputDecoration(
+                        labelText: s.t('pollOption').replaceFirst('%s', '${i + 1}'),
+                        counterText: '',
+                      ),
+                    ),
+                  if (options.length < 8)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () => setLocal(() => options.add(TextEditingController())),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: Text(s.t('pollAddOption')),
+                      ),
+                    ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: multi,
+                    onChanged: (v) => setLocal(() => multi = v),
+                    title: Text(s.t('pollMulti'), style: TextStyle(color: c.text, fontSize: 14)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(s.t('cancel'))),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(s.t('pollSend'))),
+          ],
+        ),
+      ),
+    );
+    final q = question.text.trim();
+    final opts = options.map((o) => o.text.trim()).where((o) => o.isNotEmpty).toList();
+    question.dispose();
+    for (final o in options) {
+      o.dispose();
+    }
+    if (send != true) return;
+    if (q.isEmpty || opts.length < 2) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.error('invalid_poll'))));
+      }
+      return;
+    }
+    session.sendPoll(q, opts, multi: multi);
+    _toBottom();
   }
 
   Widget _action(BuildContext ctx, String label, Color color, VoidCallback onTap) => InkWell(
@@ -346,7 +478,7 @@ class _ChatScreenState extends State<ChatScreen> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: c.dark ? const Color(0xFF0A1C1A) : Colors.white,
+        backgroundColor: c.dark ? c.surface : Colors.white,
         title: Text(r.username, style: TextStyle(color: c.accent, fontSize: 16)),
         content: SingleChildScrollView(child: Text(r.content, style: TextStyle(color: c.text))),
         actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(context.s.t('close')))],
@@ -451,7 +583,15 @@ class _ChatScreenState extends State<ChatScreen> {
           tail: lastInGroup,
           highlight: _flashId == m.id,
           onReact: (e) => session.react(m.id, e),
-          onLongPress: () => _actions(session, m),
+          onVote: (option) => session.vote(m.id, option),
+          onTap: _selecting && !m.pending ? () => _toggleSelect(m.id) : null,
+          onLongPress: () {
+            if (_selecting) {
+              if (!m.pending) _toggleSelect(m.id);
+            } else {
+              _actions(session, m);
+            }
+          },
           onReplyTap: (id) => _jumpTo(id),
         );
 
@@ -472,7 +612,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (!m.pending) {
           bubble = Dismissible(
             key: ValueKey('swipe-${m.id}'),
-            direction: DismissDirection.horizontal,
+            direction: _selecting ? DismissDirection.none : DismissDirection.horizontal,
             dismissThresholds: const {DismissDirection.startToEnd: 0.18, DismissDirection.endToStart: 0.18},
             confirmDismiss: (_) async {
               HapticFeedback.selectionClick();
@@ -525,7 +665,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
               if (m.id == _firstUnreadId) _newDivider(c, s),
-              Padding(
+              Container(
+                color: _selected.contains(m.id) ? c.accent.withOpacity(0.18) : Colors.transparent,
                 padding: EdgeInsets.only(top: firstInGroup && !showDate ? 6 : 1.5, bottom: 1.5),
                 child: bubble,
               ),
@@ -572,6 +713,27 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
     }
+    if (_selecting) {
+      return Container(
+        color: c.dark ? c.surface : Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        child: Row(
+          children: [
+            IconButton(onPressed: () => setState(_selected.clear), icon: Icon(Icons.close, color: c.text)),
+            Expanded(
+              child: Text(s.t('selectedCount').replaceFirst('%s', '${_selected.length}'),
+                  style: TextStyle(color: c.text, fontSize: 16, fontWeight: FontWeight.w800)),
+            ),
+            IconButton(
+                onPressed: _copySelected, icon: Icon(Icons.copy, color: c.text), tooltip: s.t('copySelected')),
+            IconButton(
+                onPressed: () => _deleteSelected(session),
+                icon: Icon(Icons.delete_outline, color: c.danger),
+                tooltip: s.t('deleteSelected')),
+          ],
+        ),
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         color: c.dark ? c.surface.withOpacity(0.9) : Colors.white.withOpacity(0.92),
@@ -585,7 +747,9 @@ class _ChatScreenState extends State<ChatScreen> {
             icon: Icon(Icons.arrow_back, color: c.text),
             tooltip: s.t('back'),
           ),
-          RoundAvatar('#', size: 40, brand: true, emoji: _c.channelIcons[widget.channel.id]),
+          widget.channel.isDm
+              ? RoundAvatar(widget.channel.name, size: 40)
+              : RoundAvatar('#', size: 40, brand: true, emoji: _c.channelIcons[widget.channel.id]),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -595,7 +759,11 @@ class _ChatScreenState extends State<ChatScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: c.text, fontSize: 16, fontWeight: FontWeight.w800)),
-                Text('${session.online} ${s.t('online')}', style: TextStyle(color: c.accent, fontSize: 12)),
+                if (widget.channel.isDm)
+                  Text(session.online > 1 ? s.t('onlineNow') : '',
+                      style: TextStyle(color: c.accent, fontSize: 12))
+                else
+                  Text('${session.online} ${s.t('online')}', style: TextStyle(color: c.accent, fontSize: 12)),
               ],
             ),
           ),
@@ -604,11 +772,12 @@ class _ChatScreenState extends State<ChatScreen> {
             icon: Icon(Icons.search, color: c.text),
             tooltip: s.t('search'),
           ),
-          IconButton(
-            onPressed: _c.openMembers,
-            icon: Icon(Icons.group_outlined, color: c.text),
-            tooltip: s.t('members'),
-          ),
+          if (!widget.channel.isDm)
+            IconButton(
+              onPressed: _c.openMembers,
+              icon: Icon(Icons.group_outlined, color: c.text),
+              tooltip: s.t('members'),
+            ),
         ],
       ),
     );
@@ -616,11 +785,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _pinBanner(ChatSession session, List<ChatMessage> messages, HivvoColors c, Strings s) {
     final pinned = messages.where((m) => m.pinnedAt != null).toList()
-      ..sort((a, b) => a.pinnedAt!.compareTo(b.pinnedAt!));
+      ..sort((a, b) => b.pinnedAt!.compareTo(a.pinnedAt!)); // newest first
     if (pinned.isEmpty) return const SizedBox.shrink();
-    final m = pinned.last;
+    final idx = _pinIdx % pinned.length;
+    final m = pinned[idx];
     return InkWell(
-      onTap: () => _jumpTo(m.id),
+      onTap: () {
+        _jumpTo(m.id);
+        setState(() => _pinIdx = idx + 1);
+      },
       child: Container(
         width: double.infinity,
         color: c.glassStrong,
@@ -633,10 +806,13 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('${s.t('pinned')} · ${m.username}',
+                  Text(
+                      '${s.t('pinned')}${pinned.length > 1 ? ' ${idx + 1}/${pinned.length}' : ''} · ${m.username}',
                       style: TextStyle(color: c.accent, fontSize: 11, fontWeight: FontWeight.w700)),
                   Text(
-                    gifUrlRegex.hasMatch(m.content.trim()) ? s.t('gifWord') : m.content.replaceAll('\n', ' '),
+                    m.poll != null
+                        ? '📊 ${m.content}'
+                        : (gifUrlRegex.hasMatch(m.content.trim()) ? s.t('gifWord') : m.content.replaceAll('\n', ' ')),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: c.text, fontSize: 13),
@@ -644,11 +820,49 @@ class _ChatScreenState extends State<ChatScreen> {
                 ],
               ),
             ),
-            if (canModerate(_c.myRole))
+            if (pinned.length > 1)
+              IconButton(
+                onPressed: () => _showPinnedList(pinned),
+                icon: Icon(Icons.list, size: 20, color: c.muted),
+                tooltip: s.t('pinnedList'),
+              ),
+            if (canModerate(_c.myRole) && !widget.channel.isDm)
               IconButton(
                 onPressed: () => session.pin(m.id, false),
                 icon: Icon(Icons.close, size: 18, color: c.muted),
                 tooltip: s.t('unpin'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showPinnedList(List<ChatMessage> pinned) {
+    final c = context.c;
+    final s = context.s;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: c.dark ? c.surface : Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(s.t('pinnedList'), style: TextStyle(color: c.text, fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            for (final m in pinned)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: RoundAvatar(m.username, size: 36),
+                title: Text(m.username, style: TextStyle(color: c.accent, fontWeight: FontWeight.w700, fontSize: 13)),
+                subtitle: Text(m.poll != null ? '📊 ${m.content}' : m.content,
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.text)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _jumpTo(m.id);
+                },
               ),
           ],
         ),
@@ -842,6 +1056,11 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
+                      IconButton(
+                        onPressed: () => _createPoll(session),
+                        icon: Icon(Icons.poll_outlined, color: c.muted),
+                        tooltip: s.t('poll'),
+                      ),
                       Expanded(
                         child: TextField(
                           controller: _text,
@@ -985,6 +1204,8 @@ class _Bubble extends StatelessWidget {
     required this.tail,
     required this.highlight,
     required this.onReact,
+    required this.onVote,
+    required this.onTap,
     required this.onLongPress,
     required this.onReplyTap,
   });
@@ -998,6 +1219,8 @@ class _Bubble extends StatelessWidget {
   final bool tail;
   final bool highlight;
   final ValueChanged<String> onReact;
+  final ValueChanged<int> onVote;
+  final VoidCallback? onTap;
   final VoidCallback onLongPress;
   final ValueChanged<String> onReplyTap;
 
@@ -1029,6 +1252,7 @@ class _Bubble extends StatelessWidget {
       alignment: mine ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
       child: GestureDetector(
         onLongPress: onLongPress,
+        onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 300),
           constraints: const BoxConstraints(maxWidth: 290),
@@ -1106,7 +1330,17 @@ class _Bubble extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (isGif)
+              if (message.poll != null)
+                _PollView(
+                  question: message.content,
+                  poll: message.poll!,
+                  myId: myId,
+                  mine: mine,
+                  textColor: textColor,
+                  accent: mine ? onBase : c.accent,
+                  onVote: onVote,
+                )
+              else if (isGif)
                 GestureDetector(
                   onTap: () => showImageViewer(context, trimmed),
                   child: ClipRRect(
@@ -1205,6 +1439,104 @@ class _Bubble extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// A poll inside a message bubble: tap an option to vote (tap again to take the vote back).
+class _PollView extends StatelessWidget {
+  const _PollView({
+    required this.question,
+    required this.poll,
+    required this.myId,
+    required this.mine,
+    required this.textColor,
+    required this.accent,
+    required this.onVote,
+  });
+
+  final String question;
+  final Poll poll;
+  final String myId;
+  final bool mine;
+  final Color textColor;
+  final Color accent;
+  final ValueChanged<int> onVote;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.s;
+    final total = poll.options.fold<int>(0, (sum, o) => sum + o.votes.length);
+    final voters = poll.totalVoters;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 230),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.poll_outlined, size: 16, color: accent),
+              const SizedBox(width: 6),
+              Text(s.t('poll'), style: TextStyle(color: accent, fontSize: 12, fontWeight: FontWeight.w700)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(question, style: TextStyle(color: textColor, fontWeight: FontWeight.w700, fontSize: 15)),
+          const SizedBox(height: 8),
+          for (var i = 0; i < poll.options.length; i++) ...[
+            Builder(builder: (context) {
+              final o = poll.options[i];
+              final voted = o.votes.contains(myId);
+              final fraction = total == 0 ? 0.0 : o.votes.length / total;
+              return InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => onVote(i),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: voted ? accent : textColor.withOpacity(0.25)),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(9),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: FractionallySizedBox(
+                              widthFactor: fraction,
+                              child: Container(color: accent.withOpacity(0.28)),
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                          child: Row(
+                            children: [
+                              Icon(voted ? Icons.check_circle : Icons.radio_button_unchecked,
+                                  size: 18, color: voted ? accent : textColor.withOpacity(0.6)),
+                              const SizedBox(width: 8),
+                              Expanded(child: Text(o.text, style: TextStyle(color: textColor, fontSize: 14))),
+                              const SizedBox(width: 8),
+                              Text('${o.votes.length}',
+                                  style: TextStyle(color: textColor, fontWeight: FontWeight.w700, fontSize: 13)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ],
+          Text(s.t('pollVoters').replaceFirst('%s', '$voters') + (poll.multi ? ' · ${s.t('pollMulti')}' : ''),
+              style: TextStyle(color: textColor.withOpacity(0.7), fontSize: 11)),
+        ],
       ),
     );
   }

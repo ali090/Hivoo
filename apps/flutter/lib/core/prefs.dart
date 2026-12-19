@@ -16,6 +16,7 @@ class Settings {
   final bool amoled; // pure black background in dark mode
   final int accent2; // ARGB, second color of the brand gradient
   final String bgTone; // navy | teal | plum | forest | graphite
+  final bool notify; // background notifications (Android service)
 
   const Settings({
     this.theme = 'system',
@@ -30,6 +31,7 @@ class Settings {
     this.amoled = false,
     this.accent2 = 0xFF3B82F6,
     this.bgTone = 'navy',
+    this.notify = false,
   });
 
   Settings copyWith({
@@ -45,6 +47,7 @@ class Settings {
     bool? amoled,
     int? accent2,
     String? bgTone,
+    bool? notify,
   }) =>
       Settings(
         theme: theme ?? this.theme,
@@ -59,6 +62,7 @@ class Settings {
         amoled: amoled ?? this.amoled,
         accent2: accent2 ?? this.accent2,
         bgTone: bgTone ?? this.bgTone,
+        notify: notify ?? this.notify,
       );
 
   double get bubbleRadius => bubbleShape == 'square' ? 6 : (bubbleShape == 'soft' ? 12 : 20);
@@ -77,11 +81,12 @@ class Settings {
       other.bubbleShape == bubbleShape &&
       other.amoled == amoled &&
       other.accent2 == accent2 &&
-      other.bgTone == bgTone;
+      other.bgTone == bgTone &&
+      other.notify == notify;
 
   @override
   int get hashCode => Object.hash(theme, language, accent, chatBackground, blurSensitive, blockAds,
-      fontScale, bubbleColor, bubbleShape, amoled, accent2, bgTone);
+      fontScale, bubbleColor, bubbleShape, amoled, accent2, bgTone, notify);
 }
 
 /// Token + settings only; no messages are cached on disk. Values live in a small string map that is
@@ -114,6 +119,7 @@ class Prefs {
         amoled: _m['amoled'] == 'true',
         accent2: int.tryParse(_m['accent2'] ?? '') ?? 0xFF3B82F6,
         bgTone: _m['bgTone'] ?? 'navy',
+        notify: _m['notify'] == 'true',
       );
 
   Future<void> saveSettings(Settings s) async {
@@ -129,6 +135,7 @@ class Prefs {
     _put('amoled', s.amoled.toString());
     _put('accent2', s.accent2.toString());
     _put('bgTone', s.bgTone);
+    _put('notify', s.notify.toString());
   }
 
   String? raw(String key) => _m[key];

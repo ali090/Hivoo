@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../core/controller.dart';
 import '../core/models.dart';
+import '../core/strings.dart';
 import 'qr_dialog.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -80,6 +81,15 @@ class HomeScreen extends StatelessWidget {
                   onTap: () {
                     Clipboard.setData(ClipboardData(text: selected.inviteCode));
                     Navigator.of(context).pop();
+                  },
+                ),
+              if (selected != null && canModerate(selected.role))
+                ListTile(
+                  leading: Icon(Icons.link, color: c.accent),
+                  title: Text(s.t('invites'), style: TextStyle(color: c.text)),
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    _showInvites(context);
                   },
                 ),
               ListTile(
@@ -162,7 +172,7 @@ class HomeScreen extends StatelessWidget {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            selected?.name ?? 'Hivvo',
+                            controller.inDmTab ? s.t('sendDm') : (selected?.name ?? 'Hivvo'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: c.text, fontSize: 24, fontWeight: FontWeight.w800),
@@ -183,6 +193,56 @@ class HomeScreen extends StatelessWidget {
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                       children: [
+                        if (servers.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 14),
+                            child: GestureDetector(
+                              onTap: () => controller.selectServer(AppController.dmTab),
+                              child: SizedBox(
+                                width: 64,
+                                child: Column(
+                                  children: [
+                                    Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        Container(
+                                          padding: EdgeInsets.all(controller.inDmTab ? 2.5 : 0),
+                                          decoration: BoxDecoration(
+                                              gradient: controller.inDmTab ? c.brand : null, shape: BoxShape.circle),
+                                          child: Container(
+                                            width: controller.inDmTab ? 43 : 48,
+                                            height: controller.inDmTab ? 43 : 48,
+                                            decoration: BoxDecoration(color: c.glassStrong, shape: BoxShape.circle),
+                                            child: Icon(Icons.forum_rounded, color: c.accent, size: 24),
+                                          ),
+                                        ),
+                                        if (controller.dmUnread > 0)
+                                          PositionedDirectional(
+                                            top: -2,
+                                            end: -2,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                              decoration: BoxDecoration(
+                                                  color: c.danger, borderRadius: BorderRadius.circular(50)),
+                                              child: Text('${controller.dmUnread}',
+                                                  style: const TextStyle(
+                                                      color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800)),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(s.t('dmTab'),
+                                        maxLines: 1,
+                                        style: TextStyle(
+                                            color: controller.inDmTab ? c.text : c.muted,
+                                            fontSize: 12,
+                                            fontWeight: controller.inDmTab ? FontWeight.w700 : FontWeight.w500)),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                         for (final sv in servers)
                           Padding(
                             padding: const EdgeInsetsDirectional.only(end: 14),
@@ -273,7 +333,7 @@ class HomeScreen extends StatelessWidget {
                       ),
                       child: ClipRRect(
                         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-                        child: _body(context, selected, channels),
+                        child: controller.inDmTab ? _dmList(context) : _body(context, selected, channels),
                       ),
                     ),
                   ),
@@ -345,7 +405,7 @@ class HomeScreen extends StatelessWidget {
     showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
-        backgroundColor: c.dark ? const Color(0xFF0A1C1A) : Colors.white,
+        backgroundColor: c.dark ? c.surface : Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22), side: BorderSide(color: c.border)),
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -379,6 +439,101 @@ class HomeScreen extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _dmList(BuildContext context) {
+    final c = context.c;
+    final s = context.s;
+    final dms = [...controller.dms]
+      ..sort((a, b) => (b.last?.createdAt ?? 0).compareTo(a.last?.createdAt ?? 0));
+    if (dms.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(s.t('dmEmpty'), textAlign: TextAlign.center, style: TextStyle(color: c.muted)),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(0, 8, 0, 96),
+      itemCount: dms.length,
+      itemBuilder: (context, i) {
+        final d = dms[i];
+        final last = d.last;
+        final draft = controller.draftFor(d.id).trim().replaceAll('\n', ' ');
+        final preview = last == null
+            ? ''
+            : (last.hasImage && last.content.isEmpty
+                ? s.t('photo')
+                : (gifUrlRegex.hasMatch(last.content.trim()) ? s.t('gifWord') : last.content.replaceAll('\n', ' ')));
+        return InkWell(
+          onTap: () => controller.openChannel(d.asChannel()),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(start: 16, end: 16, top: 10, bottom: 10),
+            child: Row(
+              children: [
+                RoundAvatar(d.username, size: 54),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(d.username,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: c.text,
+                              fontSize: 16,
+                              fontWeight: d.unread > 0 ? FontWeight.w800 : FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(draft.isNotEmpty ? '${s.t('draft')}: $draft' : preview,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: draft.isNotEmpty ? c.danger : (d.unread > 0 ? c.text : c.muted),
+                              fontSize: 13)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (last != null)
+                      Text(_when(context, last.createdAt),
+                          style: TextStyle(color: d.unread > 0 ? c.accent : c.muted, fontSize: 11)),
+                    const SizedBox(height: 4),
+                    if (d.unread > 0)
+                      Container(
+                        constraints: const BoxConstraints(minWidth: 22),
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(gradient: c.brand, borderRadius: BorderRadius.circular(50)),
+                        child: Text(d.unread > 99 ? '99+' : '${d.unread}',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: c.onAccent, fontSize: 12, fontWeight: FontWeight.w800)),
+                      )
+                    else
+                      const SizedBox(height: 20),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Manage invite links: create one with an expiry / use limit, copy it, revoke it.
+  void _showInvites(BuildContext context) {
+    final c = context.c;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: c.dark ? c.surface : Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => _InvitesSheet(controller: controller),
     );
   }
 
@@ -433,6 +588,7 @@ class HomeScreen extends StatelessWidget {
         final preview = last == null
             ? s.t('noChannelMessages')
             : '${last.username}: ${last.hasImage && last.content.isEmpty ? s.t('photo') : (gifUrlRegex.hasMatch(last.content.trim()) ? s.t('gifWord') : last.content.replaceAll('\n', ' '))}';
+        final draft = controller.draftFor(ch.id).trim().replaceAll('\n', ' ');
         final hot = unread > 0 && !isMuted;
         return Material(
           key: ValueKey(ch.id),
@@ -479,10 +635,21 @@ class HomeScreen extends StatelessWidget {
                               fontSize: 16,
                               fontWeight: unread > 0 && !isMuted ? FontWeight.w800 : FontWeight.w600)),
                       const SizedBox(height: 2),
-                      Text(preview,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: unread > 0 && !isMuted ? c.text : c.muted, fontSize: 13)),
+                      draft.isNotEmpty
+                          ? Text.rich(
+                              TextSpan(children: [
+                                TextSpan(
+                                    text: '${s.t('draft')}: ',
+                                    style: TextStyle(color: c.danger, fontWeight: FontWeight.w700)),
+                                TextSpan(text: draft),
+                              ]),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: c.muted, fontSize: 13))
+                          : Text(preview,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: unread > 0 && !isMuted ? c.text : c.muted, fontSize: 13)),
                     ],
                   ),
                 ),
@@ -536,6 +703,154 @@ class HomeScreen extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _InvitesSheet extends StatefulWidget {
+  const _InvitesSheet({required this.controller});
+  final AppController controller;
+
+  @override
+  State<_InvitesSheet> createState() => _InvitesSheetState();
+}
+
+class _InvitesSheetState extends State<_InvitesSheet> {
+  List<InviteInfo>? _list;
+  int? _hours = 24; // null = never expires
+  int? _maxUses = 1; // null = unlimited
+  bool _busy = false;
+
+  static const _hourChoices = <int?>[1, 24, 24 * 7, null];
+  static const _useChoices = <int?>[1, 5, 20, null];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final list = await widget.controller.listInvites();
+    if (mounted) setState(() => _list = list);
+  }
+
+  Future<void> _create() async {
+    setState(() => _busy = true);
+    final invite = await widget.controller.createInvite(hours: _hours, maxUses: _maxUses);
+    if (invite != null) {
+      Clipboard.setData(ClipboardData(text: widget.controller.inviteLink(invite.code)));
+    }
+    await _load();
+    if (mounted) setState(() => _busy = false);
+  }
+
+  String _hoursLabel(Strings s, int? h) {
+    if (h == null) return s.t('unlimited');
+    if (h >= 24) return s.t('daysShort').replaceFirst('%s', '${h ~/ 24}');
+    return s.t('hoursShort').replaceFirst('%s', '$h');
+  }
+
+  Widget _choices(HivvoColors c, List<int?> values, int? current, String Function(int?) label,
+      ValueChanged<int?> onPick) {
+    return Wrap(
+      spacing: 8,
+      children: [
+        for (final v in values)
+          ChoiceChip(
+            label: Text(label(v)),
+            selected: v == current,
+            onSelected: (_) => setState(() => onPick(v)),
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.c;
+    final s = context.s;
+    final ctrl = widget.controller;
+    final list = _list;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(s.t('invites'), style: TextStyle(color: c.text, fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 12),
+              Text(s.t('inviteExpiry'), style: TextStyle(color: c.muted, fontSize: 12)),
+              const SizedBox(height: 4),
+              _choices(c, _hourChoices, _hours, (v) => _hoursLabel(s, v), (v) => _hours = v),
+              const SizedBox(height: 10),
+              Text(s.t('inviteMaxUses'), style: TextStyle(color: c.muted, fontSize: 12)),
+              const SizedBox(height: 4),
+              _choices(c, _useChoices, _maxUses, (v) => v == null ? s.t('unlimited') : '$v', (v) => _maxUses = v),
+              const SizedBox(height: 12),
+              PrimaryButton(s.t('newInvite'), _busy ? null : _create, busy: _busy),
+              const SizedBox(height: 12),
+              if (list == null)
+                const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()))
+              else if (list.isEmpty)
+                Text(s.t('noInvites'), style: TextStyle(color: c.muted))
+              else
+                for (final inv in list)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.link, color: c.accent),
+                    title: Text(inv.code, style: TextStyle(color: c.text, fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                      [
+                        inv.maxUses == null
+                            ? s.t('usesOf').replaceFirst('%s', '${inv.uses}')
+                            : s.t('usesOfMax').replaceFirst('%s', '${inv.uses}').replaceFirst('%s', '${inv.maxUses}'),
+                        if (inv.expiresAt != null)
+                          _hoursLabel(s, ((inv.expiresAt! - DateTime.now().millisecondsSinceEpoch) / 3600000).ceil().clamp(1, 24 * 30).toInt()),
+                      ].join(' · '),
+                      style: TextStyle(color: c.muted, fontSize: 12),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: Icon(Icons.copy, size: 20, color: c.text),
+                          tooltip: s.t('shareLink'),
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: ctrl.inviteLink(inv.code)));
+                            ScaffoldMessenger.of(context)
+                                .showSnackBar(SnackBar(content: Text(s.t('copiedDone')), duration: const Duration(seconds: 1)));
+                          },
+                        ),
+                        IconButton(
+                          icon: Icon(Icons.block, size: 20, color: c.danger),
+                          tooltip: s.t('revoke'),
+                          onPressed: () async {
+                            await ctrl.revokeInvite(inv.code);
+                            await _load();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+              if (ctrl.myRole == Roles.owner) ...[
+                const Divider(),
+                TextButton.icon(
+                  onPressed: () async {
+                    final ok = await confirmDialog(context,
+                        title: s.t('resetCode'), body: s.t('resetCodeBody'), action: s.t('resetCode'));
+                    if (ok) await ctrl.resetInviteCode();
+                  },
+                  icon: Icon(Icons.refresh, color: c.danger),
+                  label: Text(s.t('resetCode'), style: TextStyle(color: c.danger)),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -33,6 +33,7 @@ class AppController extends ChangeNotifier {
   List<ServerInfo> servers = const [];
   String? selectedServerId;
   List<ChannelInfo> channels = const [];
+  List<DmInfo> dms = const [];
   List<Member> members = const [];
   bool loading = false;
 
@@ -65,6 +66,12 @@ class AppController extends ChangeNotifier {
   final StreamController<String> _errors = StreamController<String>.broadcast();
   /// Error codes to show as a snackbar.
   Stream<String> get errors => _errors.stream;
+
+  /// Pseudo community id for the "direct messages" tab on the home screen.
+  static const dmTab = '__dm__';
+  bool get inDmTab => selectedServerId == dmTab;
+
+  int get dmUnread => dms.fold(0, (sum, d) => sum + d.unread);
 
   ServerInfo? get selectedServer {
     for (final s in servers) {
@@ -110,10 +117,15 @@ class AppController extends ChangeNotifier {
     Native.refreshBlocklist();
     // Keep "last message / unread" on the channel list fresh while it is on screen.
     _poll = Timer.periodic(const Duration(seconds: 12), (_) {
-      if (auth == AuthState.loggedIn && screen == AppScreen.home && selectedServerId != null) {
-        refreshChannels();
+      if (auth != AuthState.loggedIn) return;
+      if (screen == AppScreen.home) {
+        if (selectedServerId != null && !inDmTab) refreshChannels();
+        if (inDmTab || dms.isNotEmpty) refreshDms();
+      } else if (screen == AppScreen.members) {
+        loadMembers();
       }
     });
+    _syncNotifier();
   }
 
   void _loadChannelPrefs() {
@@ -198,7 +210,8 @@ class AppController extends ChangeNotifier {
       session = Session(current.token, current.userId, updated);
       await _prefs.saveSession(session!);
       members = [
-        for (final m in members) m.userId == current.userId ? Member(m.userId, updated, m.role, m.joinedAt) : m,
+        for (final m in members)
+          m.userId == current.userId ? Member(m.userId, updated, m.role, m.joinedAt, m.lastSeen) : m,
       ];
       notifyListeners();
       return null;
@@ -206,6 +219,44 @@ class AppController extends ChangeNotifier {
       if (e.status == 401) await _localSignOut();
       return e.code;
     }
+  }
+
+  // ---- background notifications (Android) ----
+
+  void _syncNotifier() {
+    if (auth == AuthState.loggedIn && settings.notify) {
+      Native.startNotifier();
+    } else {
+      Native.stopNotifier();
+    }
+  }
+
+  // ---- drafts: unsent text per channel, kept on this device ----
+
+  String draftFor(String channelId) {
+    final raw = _prefs.raw('drafts');
+    if (raw == null) return '';
+    try {
+      return ((jsonDecode(raw) as Map)[channelId] as String?) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  void saveDraft(String channelId, String text) {
+    Map<String, dynamic> map = {};
+    final raw = _prefs.raw('drafts');
+    if (raw != null) {
+      try {
+        map = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      } catch (_) {}
+    }
+    if (text.trim().isEmpty) {
+      if (map.remove(channelId) == null) return;
+    } else {
+      map[channelId] = text;
+    }
+    _prefs.putRaw('drafts', jsonEncode(map));
   }
 
   Future<List<ChatMessage>> searchMessages(String channelId, String query) =>
@@ -255,6 +306,7 @@ class AppController extends ChangeNotifier {
     auth = AuthState.loggedIn;
     screen = AppScreen.home;
     notifyListeners();
+    _syncNotifier();
     await refreshServers();
     await _consumePendingInvite();
   }
@@ -276,8 +328,10 @@ class AppController extends ChangeNotifier {
     channels = const [];
     members = const [];
     selectedServerId = null;
+    dms = const [];
     screen = AppScreen.home;
     auth = AuthState.loggedOut;
+    Native.stopNotifier();
     notifyListeners();
   }
 
@@ -298,11 +352,13 @@ class AppController extends ChangeNotifier {
       final list = await api.servers();
       servers = list;
       final current = selectedServerId;
-      final target = (current != null && list.any((s) => s.id == current))
+      final target = (current != null && (current == dmTab || list.any((s) => s.id == current)))
           ? current
           : (list.isEmpty ? null : list.first.id);
       selectedServerId = target;
-      if (target != null) {
+      if (target == dmTab) {
+        await _loadDms();
+      } else if (target != null) {
         await _loadChannels(target);
       } else {
         channels = const [];
@@ -322,7 +378,11 @@ class AppController extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
-      await _loadChannels(id);
+      if (id == dmTab) {
+        await _loadDms();
+      } else {
+        await _loadChannels(id);
+      }
     } on ApiException catch (e) {
       await _fail(e);
     } finally {
@@ -343,6 +403,89 @@ class AppController extends ChangeNotifier {
     }
     if (changed) _prefs.saveReads(_reads);
     if (selectedServerId == serverId) channels = list;
+  }
+
+  Future<void> _loadDms() async {
+    final list = await api.dms(reads: _reads);
+    var changed = false;
+    for (final d in list) {
+      if (!_reads.containsKey(d.id)) {
+        _reads[d.id] = d.last?.createdAt ?? 0;
+        changed = true;
+      }
+    }
+    if (changed) _prefs.saveReads(_reads);
+    dms = list;
+  }
+
+  Future<void> refreshDms() async {
+    try {
+      await _loadDms();
+      notifyListeners();
+    } on ApiException catch (e) {
+      if (e.status == 401) await _localSignOut();
+    }
+  }
+
+  /// Starts (or reopens) a private conversation with [userId]. Returns an error code or null.
+  Future<String?> openDm(String userId) async {
+    try {
+      final dm = await api.openDm(userId);
+      if (!dms.any((d) => d.id == dm.id)) dms = [...dms, dm];
+      openChannel(dm.asChannel());
+      return null;
+    } on ApiException catch (e) {
+      if (e.status == 401) await _localSignOut();
+      return e.code;
+    }
+  }
+
+  // ---- invites with limits ----
+
+  Future<InviteInfo?> createInvite({int? hours, int? maxUses}) async {
+    final id = selectedServerId;
+    if (id == null || inDmTab) return null;
+    try {
+      return await api.createInvite(id, hours: hours, maxUses: maxUses);
+    } on ApiException catch (e) {
+      await _fail(e);
+      return null;
+    }
+  }
+
+  Future<List<InviteInfo>> listInvites() async {
+    final id = selectedServerId;
+    if (id == null || inDmTab) return const [];
+    try {
+      return await api.invites(id);
+    } on ApiException catch (e) {
+      await _fail(e);
+      return const [];
+    }
+  }
+
+  Future<void> revokeInvite(String code) async {
+    final id = selectedServerId;
+    if (id == null) return;
+    try {
+      await api.revokeInvite(id, code);
+    } on ApiException catch (e) {
+      await _fail(e);
+    }
+  }
+
+  Future<void> resetInviteCode() async {
+    final id = selectedServerId;
+    if (id == null) return;
+    try {
+      final code = await api.resetInviteCode(id);
+      servers = [
+        for (final s in servers) s.id == id ? ServerInfo(s.id, s.name, s.role, code) : s,
+      ];
+      notifyListeners();
+    } on ApiException catch (e) {
+      await _fail(e);
+    }
   }
 
   /// Returns null on success or an error code.
@@ -421,7 +564,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> loadMembers() async {
     final serverId = selectedServerId;
-    if (serverId == null) return;
+    if (serverId == null || serverId == dmTab) return;
     try {
       final list = await api.members(serverId);
       if (selectedServerId == serverId) {
@@ -475,6 +618,9 @@ class AppController extends ChangeNotifier {
     openedPrevRead = _reads[channel.id] ?? 0;
     _markRead(channel.id, channel.last?.createdAt ?? 0);
     channels = [for (final ch in channels) ch.id == channel.id ? ch.withUnread(0) : ch];
+    dms = [
+      for (final d in dms) d.id == channel.id ? DmInfo(d.id, d.userId, d.username, last: d.last) : d,
+    ];
     chat = s;
     openChannelInfo = channel;
     screen = AppScreen.chat;
@@ -572,9 +718,11 @@ class AppController extends ChangeNotifier {
   // ---- settings ----
 
   Future<void> updateSettings(Settings s) async {
+    final notifyChanged = s.notify != settings.notify;
     settings = s;
     notifyListeners();
     await _prefs.saveSettings(s);
+    if (notifyChanged) _syncNotifier();
   }
 
   @override

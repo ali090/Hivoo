@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/controller.dart';
+import '../core/native.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -310,6 +311,25 @@ class SettingsScreen extends StatelessWidget {
                     st.bubbleShape,
                     (v) => controller.updateSettings(st.copyWith(bubbleShape: v)),
                   ),
+                  if (Native.supported) ...[
+                    section(s.t('notifyLabel')),
+                    toggle(s.t('notifyLabel'), s.t('notifyHint'), st.notify,
+                        (v) => controller.updateSettings(st.copyWith(notify: v))),
+                    if (st.notify) ...[
+                      const SizedBox(height: 8),
+                      Glass(
+                        onTap: Native.requestBatteryExemption,
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            Icon(Icons.battery_charging_full, color: c.accent),
+                            const SizedBox(width: 10),
+                            Expanded(child: Text(s.t('batteryFree'), style: TextStyle(color: c.text))),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
                   section(s.t('linkPreviewsLabel')),
                   toggle(s.t('blurSensitiveLabel'), s.t('blurSensitiveHint'), st.blurSensitive,
                       (v) => controller.updateSettings(st.copyWith(blurSensitive: v))),

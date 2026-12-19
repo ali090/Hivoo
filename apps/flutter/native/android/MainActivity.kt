@@ -72,6 +72,36 @@ class MainActivity : FlutterActivity() {
                     startActivity(intent)
                     result.success(null)
                 }
+                "startNotifier" -> {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 77)
+                    }
+                    try {
+                        NotifierService.start(applicationContext)
+                    } catch (e: Exception) {
+                        // Could not start right now (restricted); it retries at next launch.
+                    }
+                    result.success(null)
+                }
+                "stopNotifier" -> {
+                    NotifierService.stop(applicationContext)
+                    result.success(null)
+                }
+                "requestBatteryExemption" -> {
+                    try {
+                        val i = Intent(
+                            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            android.net.Uri.parse("package:$packageName"),
+                        )
+                        startActivity(i)
+                    } catch (e: Exception) {
+                        // Not available on this device.
+                    }
+                    result.success(null)
+                }
                 "refreshBlocklist" -> {
                     AdBlock.refresh(applicationContext)
                     result.success(null)
@@ -114,6 +144,16 @@ class MainActivity : FlutterActivity() {
             "hivvo" -> segments.firstOrNull()
             else -> if (segments.firstOrNull() == "join") segments.getOrNull(1) else null
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        HivvoState.foreground = true
+    }
+
+    override fun onPause() {
+        HivvoState.foreground = false
+        super.onPause()
     }
 
     /** Leaving the app while a video is on screen keeps it playing in a small window. */

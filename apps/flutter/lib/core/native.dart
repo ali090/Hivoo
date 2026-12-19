@@ -107,6 +107,29 @@ class Native {
     } catch (_) {}
   }
 
+  /// Starts the background service that polls for new messages and shows notifications.
+  static Future<void> startNotifier() async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod('startNotifier');
+    } catch (_) {}
+  }
+
+  static Future<void> stopNotifier() async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod('stopNotifier');
+    } catch (_) {}
+  }
+
+  /// Opens the system dialog that lets Hivvo run without battery restrictions.
+  static Future<void> requestBatteryExemption() async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod('requestBatteryExemption');
+    } catch (_) {}
+  }
+
   /// Start the weekly ad-host list refresh on the Kotlin side.
   static Future<void> refreshBlocklist() async {
     if (!supported) return;

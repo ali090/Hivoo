@@ -120,6 +120,38 @@ class HivvoApi {
     return _list(m['messages']).map((e) => ChatMessage.fromJson(e as Map<String, dynamic>)).toList();
   }
 
+  Future<List<DmInfo>> dms({Map<String, int> reads = const {}}) async {
+    final q = reads.isEmpty
+        ? ''
+        : '?reads=${Uri.encodeQueryComponent(reads.entries.map((e) => '${e.key}:${e.value}').join(','))}';
+    final m = _map(await _send('GET', '/api/dms$q'));
+    return _list(m['dms']).map((e) => DmInfo.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<DmInfo> openDm(String userId) async {
+    final m = _map(await _send('POST', '/api/dms', body: {'userId': userId}));
+    return DmInfo.fromJson(_map(m['dm']));
+  }
+
+  Future<InviteInfo> createInvite(String serverId, {int? hours, int? maxUses}) async {
+    final m = _map(await _send('POST', '/api/servers/$serverId/invites', body: {'hours': hours, 'maxUses': maxUses}));
+    return InviteInfo.fromJson(_map(m['invite']));
+  }
+
+  Future<List<InviteInfo>> invites(String serverId) async {
+    final m = _map(await _send('GET', '/api/servers/$serverId/invites'));
+    return _list(m['invites']).map((e) => InviteInfo.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<void> revokeInvite(String serverId, String code) async {
+    await _send('DELETE', '/api/servers/$serverId/invites/$code');
+  }
+
+  Future<String> resetInviteCode(String serverId) async {
+    final m = _map(await _send('POST', '/api/servers/$serverId/invite-code/reset'));
+    return m['inviteCode'] as String;
+  }
+
   Future<GifPage> gifs(String query, int offset) async {
     final q = Uri.encodeQueryComponent(query);
     final m = _map(await _send('GET', '/api/gifs?q=$q&offset=$offset'));

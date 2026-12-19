@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../core/models.dart';
+import '../core/strings.dart';
 
 /// Light message formatting: **bold**, *italic*, ~~strike~~, `code`, ```blocks```,
 /// "- " bullet lists and @mentions.
@@ -84,4 +86,21 @@ bool isEmojiOnly(String text) {
     units += 2;
   }
   return units >= 2 && units <= 10;
+}
+
+/// "Online now" or "Last seen 5 min ago" for a member.
+String lastSeenText(Strings s, Member m) {
+  if (m.online) return s.t('onlineNow');
+  if (m.lastSeen <= 0) return s.t('neverSeen');
+  final diff = DateTime.now().millisecondsSinceEpoch - m.lastSeen;
+  final minutes = (diff / 60000).floor();
+  final String ago;
+  if (minutes < 60) {
+    ago = s.t('agoMin').replaceFirst('%s', '${minutes < 1 ? 1 : minutes}');
+  } else if (minutes < 60 * 24) {
+    ago = s.t('agoHour').replaceFirst('%s', '${(minutes / 60).floor()}');
+  } else {
+    ago = s.t('agoDay').replaceFirst('%s', '${(minutes / 1440).floor()}');
+  }
+  return '${s.t('lastSeen')} $ago';
 }
